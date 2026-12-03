@@ -170,8 +170,9 @@ private struct RhythmTimeline: View {
     @Binding var selected: Int
     let active: Int?
     @State private var dragStart: ExplorerRhythm.Tap?
+    @State private var widthDragStart: Double?
 
-    private let baseline: CGFloat = 103
+    private let baseline: CGFloat = 114
     private let plotHeight: CGFloat = 84
 
     var body: some View {
@@ -255,10 +256,32 @@ private struct RhythmTimeline: View {
                     .accessibilityValue("\(rhythm.taps[i].strength) percent, starts at \(rhythm.taps[i].timeMS) milliseconds, width \(rhythm.taps[i].widthMS.formatted()) milliseconds")
                     .accessibilityAddTraits(selected == i ? .isSelected : [])
                 }
+                if peaks.indices.contains(selected) {
+                    let peak = peaks[selected]
+                    Image(systemName: "arrow.left.and.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 23, height: 13)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .frame(width: 28, height: 18)
+                        .contentShape(Rectangle())
+                        .pointerStyle(.columnResize)
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("rhythmTimeline"))
+                            .onChanged { drag in
+                                let start = widthDragStart ?? rhythm.taps[selected].widthMS
+                                widthDragStart = start
+                                // Four horizontal points per half-millisecond step.
+                                rhythm.setWidth(start + Double(drag.translation.width) / 8, for: selected)
+                            }
+                            .onEnded { _ in widthDragStart = nil })
+                        .position(x: peak.x, y: peak.y - 22)
+                        .help("Drag left to narrow or right to widen")
+                        .accessibilityHidden(true) // The Width slider provides the same accessible adjustment.
+                }
             }
             .coordinateSpace(name: "rhythmTimeline")
         }
-        .frame(height: 136)
+        .frame(height: 147)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
         .help("Click the graph to add a tap. Drag a point to set its time and strength. Pulse widths are shown at 3×.")
     }
