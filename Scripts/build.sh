@@ -10,7 +10,7 @@ for arch in arm64 x86_64; do
     mkdir -p "build/$arch"
     swiftc -O -target "$arch-apple-macos26.0" -parse-as-library Sources/CodexHook.swift -o "build/$arch/CodexHook"
     swiftc -O -target "$arch-apple-macos26.0" -parse-as-library Sources/HapticPattern.swift Sources/Tap.swift Sources/WatchContact.swift Sources/ContactFrames.swift -o "build/$arch/TrackpadTap"
-    swiftc -O -target "$arch-apple-macos26.0" Sources/HapticPattern.swift Sources/PatternPicker.swift Sources/StatusIcon.swift Sources/ContactMonitor.swift Sources/TapQueue.swift Sources/DeliveryStore.swift Sources/CodexEvents.swift Sources/Zulip.swift Sources/main.swift -o "build/$arch/TrackpadNotify"
+    swiftc -O -target "$arch-apple-macos26.0" Sources/HapticPattern.swift Sources/PatternPicker.swift Sources/HapticsExplorer.swift Sources/StatusIcon.swift Sources/ContactMonitor.swift Sources/TapQueue.swift Sources/DeliveryStore.swift Sources/CodexEvents.swift Sources/Zulip.swift Sources/main.swift -o "build/$arch/TrackpadNotify"
 done
 lipo -create build/{arm64,x86_64}/CodexHook -output "$app/Contents/Helpers/CodexHook"
 lipo -create build/{arm64,x86_64}/TrackpadTap -output "$app/Contents/Helpers/TrackpadTap"

@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 final class PreviewStatus: ObservableObject {
     @Published var playing: HapticPattern?
+    @Published var pulseIndex: Int?
     @Published var failed = false
 }
 
@@ -14,6 +15,7 @@ struct PatternPicker: View {
         ($0, $0.pattern(in: .standard))
     })
     @AppStorage(HapticVolume.key) private var volumePercent = HapticVolume.defaultPercent
+    @AppStorage(ExplorerRhythm.savedKey) private var savedRhythm = ""
     @State private var editing = NotificationSource.chatGPT
     @State private var colors = Dictionary(uniqueKeysWithValues: NotificationSource.allCases.map {
         ($0, $0.color(in: .standard))
@@ -60,7 +62,7 @@ struct PatternPicker: View {
             .foregroundStyle(.secondary)
             .padding(.bottom, 5)
             Divider()
-            ForEach(HapticPattern.allCases, id: \.self) { pattern in
+            ForEach(HapticPattern.presets + (ExplorerRhythm(encoded: savedRhythm).map { [.rhythm($0)] } ?? []), id: \.self) { pattern in
                 let playing = previewStatus.playing == pattern
                 HStack(spacing: 0) {
                     Button { enqueue(pattern, colors[editing] ?? .red) } label: {
@@ -122,6 +124,9 @@ struct PatternPicker: View {
                 Divider()
                 Text("Trackpad preview unavailable").font(.caption).padding(.top, 7)
             }
+        }
+        .onChange(of: savedRhythm) {
+            for source in NotificationSource.allCases { assignments[source] = source.pattern(in: .standard) }
         }
         .padding(14)
         .frame(width: 355 + queueWidth)

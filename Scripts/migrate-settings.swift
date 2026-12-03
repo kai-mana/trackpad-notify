@@ -26,7 +26,7 @@ guard let original = UserDefaults.standard.persistentDomain(forName: source) els
 let defaults = UserDefaults.standard
 var migrated = defaults.persistentDomain(forName: target) ?? [:]
 for key in ["Zulip", "ChatGPT", "pattern.Zulip", "pattern.ChatGPT", "pattern.Question", "pattern.Approval",
-            "color.Zulip", "color.ChatGPT", "color.Question", "color.Approval", "hapticVolumePercent", "zuliprc", "loginPreference"]
+            "color.Zulip", "color.ChatGPT", "color.Question", "color.Approval", "explorerRhythm", "hapticVolumePercent", "zuliprc", "loginPreference"]
 where migrated[key] == nil {
     // With no login preference recorded, first launch registers the new app's own login item.
     if key == "loginPreference", (original[key] as? NSNumber)?.boolValue == true { continue }

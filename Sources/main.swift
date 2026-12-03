@@ -11,6 +11,8 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow],
                                  backing: .buffered, defer: true)
+    private let explorer = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow],
+                                   backing: .buffered, defer: true)
     private let previewStatus = PreviewStatus()
     private var item: NSStatusItem!
     private var timer: Timer?
@@ -23,6 +25,9 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var taps = TapQueue { [weak self] pattern, color in
         return await MenuApp.runTapHelper(pattern) { strength in
             self?.log.debug("Actuator accepted \(pattern.rawValue, privacy: .public) pulse (\(color.rawValue, privacy: .public))")
+            if let self, self.previewStatus.playing == pattern {
+                self.previewStatus.pulseIndex = (self.previewStatus.pulseIndex ?? -1) + 1
+            }
             self?.icon?.didActuate(strength: strength, color: color)
         }
     }
@@ -43,6 +48,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         taps.onPreviewChanged = { [weak self] pattern, failed in
+            self?.previewStatus.pulseIndex = nil
             self?.previewStatus.playing = pattern
             self?.previewStatus.failed = failed
         }
@@ -55,6 +61,15 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             previewStatus: previewStatus,
             preview: { [weak self] pattern, color in self?.taps.preview(pattern, color: color) },
             enqueue: { [weak self] pattern, color in self?.taps.enqueue(pattern: pattern, color: color) }
+        ))
+
+        explorer.title = "Haptics Explorer"
+        explorer.isReleasedWhenClosed = false
+        explorer.hidesOnDeactivate = false
+        explorer.contentViewController = NSHostingController(rootView: HapticsExplorer(
+            previewStatus: previewStatus,
+            preview: { [weak self] pattern in self?.taps.preview(pattern, color: .blue) },
+            enqueue: { [weak self] pattern in self?.taps.enqueue(pattern: pattern, color: .blue) }
         ))
 
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(receiveHook(_:)),
@@ -208,14 +223,17 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let checked { entry.state = checked ? .on : .off }
     }
 
-    @objc private func openPatterns() {
-        if !picker.isVisible {
-            if let view = picker.contentViewController?.view { picker.setContentSize(view.fittingSize) }
-            picker.center()
+    @objc private func openPatterns() { show(picker) }
+    @objc private func openExplorer() { show(explorer) }
+
+    private func show(_ panel: NSPanel) {
+        if !panel.isVisible {
+            if let view = panel.contentViewController?.view { panel.setContentSize(view.fittingSize) }
+            panel.center()
         }
         NSApp.activate(ignoringOtherApps: true)
-        picker.makeKeyAndOrderFront(nil)
-        picker.orderFrontRegardless()
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -234,6 +252,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(source.rawValue, #selector(toggleSource(_:)), checked: defaults.bool(forKey: source.rawValue))
         }
         add("Patterns…", #selector(openPatterns))
+        add("Haptics Explorer…", #selector(openExplorer))
         menu.addItem(.separator())
         add(taps.failed ? "Retry Trackpad Tap" : "Test Tap", #selector(test))
         if taps.failed { add("Built-in trackpad unavailable") }

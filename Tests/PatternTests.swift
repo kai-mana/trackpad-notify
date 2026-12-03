@@ -20,6 +20,31 @@ enum PatternTests {
         precondition(NotificationSource.zulip.pattern(in: reloaded) == .heartbeat)
         precondition(NotificationSource.chatGPT.pattern(in: reloaded) == .ripple)
 
+        for preset in HapticPattern.presets {
+            precondition(HapticPattern(rawValue: preset.rawValue) == preset)
+        }
+        let first = ExplorerRhythm()
+        var second = first
+        second.setCount(4)
+        second.spacingMS = 150
+        second.strengths[3] = 100
+        precondition(second.strengths == [85, 45, 45, 100])
+        precondition(HapticPattern(rawValue: second.encoded) == .rhythm(second))
+        let edited = HapticPattern.rhythm(second)
+        precondition(edited.pulses.count == 4 && edited.pulses.last?.amplitude == 36)
+        precondition(abs(edited.pulses[3].position * edited.profileDuration - 0.45) < 0.000001)
+        for invalid in ["rhythm/0/90", "rhythm/999/30", "rhythm/90/0", "rhythm/90/101",
+                        "rhythm/90/", "rhythm/90/55,,45", "rhythm/90/10,10,10,10,10"] {
+            precondition(HapticPattern(rawValue: invalid) == nil)
+        }
+        settings.set(first.encoded, forKey: ExplorerRhythm.savedKey)
+        NotificationSource.question.assign(.rhythm(first), in: settings)
+        let snapshot = NotificationSource.question.pattern(in: settings)
+        settings.set(second.encoded, forKey: ExplorerRhythm.savedKey)
+        precondition(snapshot == .rhythm(first) && NotificationSource.question.pattern(in: settings) == edited)
+        precondition(NotificationSource.chatGPT.pattern(in: settings) == .ripple)
+        print("Explorer bounds, pulse offsets, saved assignment, and queued snapshots passed.")
+
         var played: [HapticPattern] = []
         let queue = TapQueue(arrivalSpacing: .milliseconds(5), touchSpacing: .milliseconds(5)) { pattern, _ in
             played.append(pattern)
