@@ -200,9 +200,11 @@ private struct RhythmTimeline: View {
                     }
                     var curve = Path()
                     curve.move(to: CGPoint(x: 8, y: baseline))
-                    for tap in rhythm.taps {
-                        curve.addEnvelope(for: tap, startX: inset + CGFloat(tap.timeMS) * scale,
-                                          pointsPerMS: scale, baseline: baseline, plotHeight: plotHeight)
+                    let envelopeScale = scale * 3
+                    for (tap, peak) in zip(rhythm.taps, peaks) {
+                        let startX = peak.x - CGFloat(tap.widthMS) * envelopeScale / 2
+                        curve.addEnvelope(for: tap, startX: startX, pointsPerMS: envelopeScale,
+                                          baseline: baseline, plotHeight: plotHeight)
                     }
                     curve.addLine(to: CGPoint(x: size.width - 8, y: baseline))
                     var fill = curve
@@ -258,6 +260,6 @@ private struct RhythmTimeline: View {
         }
         .frame(height: 136)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
-        .help("Click the graph to add a tap. Drag a point to set its time and strength.")
+        .help("Click the graph to add a tap. Drag a point to set its time and strength. Pulse widths are shown at 3×.")
     }
 }
