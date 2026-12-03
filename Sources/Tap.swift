@@ -100,9 +100,8 @@ func playTap(_ pattern: HapticPattern, percent: Double, signalAcceptance: Bool) 
                 ]
                 if let hz = toneHz {
                     shape["BaseWaveform"] = ["Type": "Gaussian", "Amplitude": 0.0, "DurationMS": pulse.widthMilliseconds]
-                    // Revision 10's factory tone-only profiles use a normalized peak of 0.33.
                     shape["Tones"] = envelopedSine(hz: hz, widthMS: pulse.widthMilliseconds,
-                                                   strength: 0.33 * amplitude / 36)
+                                                   strength: amplitude / 36)
                 }
                 guard let waveform = createPulse(shape as CFDictionary, 0) else { throw TapError.driverRejected }
                 defer { Unmanaged<AnyObject>.fromOpaque(waveform).release() }
