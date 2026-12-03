@@ -20,6 +20,8 @@ struct HapticsExplorer: View {
     private var tap: ExplorerRhythm.Tap { rhythm.taps[tapIndex] }
     private var alreadySaved: Bool { ExplorerRhythm(encoded: saved) == rhythm }
 
+    private var toneLabel: String { rhythm.toneHz.map { "\($0) Hz" } ?? "Off" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
@@ -71,6 +73,20 @@ struct HapticsExplorer: View {
             }
             .font(.callout)
             Divider()
+            HStack(spacing: 10) {
+                Text("Tone")
+                let range = ExplorerRhythm.toneRangeHz
+                let off = range.lowerBound - 10
+                Slider(value: Binding(get: { Double(rhythm.toneHz ?? off) }, set: { value in
+                    let hz = 10 * Int((value / 10).rounded())
+                    rhythm.toneHz = hz < range.lowerBound ? nil : hz
+                }), in: Double(off)...Double(range.upperBound))
+                    .accessibilityLabel("Pattern tone")
+                    .accessibilityValue(toneLabel)
+                Text(toneLabel).monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: 52, alignment: .trailing)
+            }
+            .font(.callout)
             HapticVolumeSlider(label: "Preview volume", volumePercent: Binding(
                 get: { volumePercent }, set: { previewVolume = $0 }
             ))

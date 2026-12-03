@@ -115,17 +115,21 @@ struct ExplorerRhythm: Hashable {
     static let savedKey = "explorerRhythm"
     static let assignment = "myRhythm"
     static let widthMS = 6
+    static let toneWidthMS = 20
+    static let toneRangeHz = 100...600
+    var toneHz: Int?
     static let minimumGapMS = 35
     static let lastTimeMS = 660
     static let strengthRange = 10...100
     private static let maximumTaps = lastTimeMS / minimumGapMS + 1
     private static let maximumEncodedBytes =
-        "rhythm2/".utf8.count + maximumTaps * "\(lastTimeMS):\(strengthRange.upperBound),".utf8.count
+        "rhythm3/600/".utf8.count + maximumTaps * "\(lastTimeMS):\(strengthRange.upperBound),".utf8.count
     private(set) var taps = [Tap(timeMS: 0, strength: 85), Tap(timeMS: 90, strength: 45)]
 
-    var durationMS: Int { taps[taps.count - 1].timeMS + Self.widthMS }
+    var durationMS: Int { taps[taps.count - 1].timeMS + (toneHz == nil ? Self.widthMS : Self.toneWidthMS) }
     var encoded: String {
-        "rhythm2/" + taps.map { "\($0.timeMS):\($0.strength)" }.joined(separator: ",")
+        let prefix = toneHz.map { "rhythm3/\($0)/" } ?? "rhythm2/"
+        return prefix + taps.map { "\($0.timeMS):\($0.strength)" }.joined(separator: ",")
     }
 
     init() {}
@@ -141,15 +145,23 @@ struct ExplorerRhythm: Hashable {
                 Int(value).map { Tap(timeMS: index * spacing, strength: $0) }
             }
             guard decoded.count == strengths.count else { return nil }
-        } else if parts.count == 2, parts[0] == "rhythm2" {
-            let points = parts[1].split(separator: ",", omittingEmptySubsequences: false)
+        } else {
+            let tapList: Substring
+            if parts.count == 2, parts[0] == "rhythm2" {
+                tapList = parts[1]
+            } else if parts.count == 3, parts[0] == "rhythm3",
+                      let hz = Int(parts[1]), Self.toneRangeHz.contains(hz) {
+                toneHz = hz
+                tapList = parts[2]
+            } else { return nil }
+            let points = tapList.split(separator: ",", omittingEmptySubsequences: false)
             decoded = points.compactMap { point in
                 let pair = point.split(separator: ":", omittingEmptySubsequences: false)
                 guard pair.count == 2, let time = Int(pair[0]), let strength = Int(pair[1]) else { return nil }
                 return Tap(timeMS: time, strength: strength)
             }
             guard decoded.count == points.count else { return nil }
-        } else { return nil }
+        }
         guard (1...Self.maximumTaps).contains(decoded.count),
               decoded.allSatisfy({ (0...Self.lastTimeMS).contains($0.timeMS) && Self.strengthRange.contains($0.strength) }),
               zip(decoded, decoded.dropFirst()).allSatisfy({ $1.timeMS - $0.timeMS >= Self.minimumGapMS }) else { return nil }

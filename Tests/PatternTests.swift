@@ -42,6 +42,13 @@ enum PatternTests {
         let legacy = ExplorerRhythm(encoded: "rhythm/145/85,39,78,45")!
         precondition(legacy.taps.map(\.timeMS) == [0, 145, 290, 435])
         precondition(ExplorerRhythm(encoded: legacy.encoded) == legacy)
+        precondition(first.toneHz == nil && legacy.toneHz == nil)
+        precondition(ExplorerRhythm(encoded: second.encoded)?.toneHz == nil)
+        for hz in [100, 300, 600] {
+            second.toneHz = hz
+            precondition(HapticPattern(rawValue: second.encoded) == .rhythm(second))
+            precondition(second.durationMS == 450 + ExplorerRhythm.toneWidthMS)
+        }
         var bounded = second
         bounded.move(1, timeMS: 400, strength: 150)
         precondition(bounded.taps[1] == .init(timeMS: 145, strength: 100))
@@ -70,7 +77,8 @@ enum PatternTests {
         for invalid in ["rhythm/0/90", "rhythm/999/30", "rhythm/90/0", "rhythm/90/101",
                         "rhythm/90/", "rhythm/90/55,,45", "rhythm/90/10,10,10,10,10",
                         "rhythm2/", "rhythm2/0:85,", "rhythm2/660:101", "rhythm2/-1:10", "rhythm2/661:15",
-                        "rhythm2/0:2", "rhythm2/0:85,34:45", "rhythm2/90:45,35:30", "rhythm2/0:85:1"] {
+                        "rhythm2/0:2", "rhythm2/0:85,34:45", "rhythm2/90:45,35:30", "rhythm2/0:85:1",
+                        "rhythm3/99/0:85", "rhythm3/601/0:85", "rhythm3//0:85", "rhythm3/300/0:85,1:50"] {
             precondition(HapticPattern(rawValue: invalid) == nil)
         }
         settings.set("rhythm/90/85,45", forKey: ExplorerRhythm.savedKey)
@@ -79,6 +87,18 @@ enum PatternTests {
         settings.set(second.encoded, forKey: ExplorerRhythm.savedKey)
         precondition(snapshot == .rhythm(first) && NotificationSource.question.pattern(in: settings) == edited)
         precondition(NotificationSource.chatGPT.pattern(in: settings) == .ripple)
+        var toneDeliveries: [HapticPattern] = []
+        let toneQueue = TapQueue(arrivalSpacing: .zero, touchSpacing: .zero) { pattern, _, _ in
+            toneDeliveries.append(pattern)
+            return true
+        }
+        toneQueue.enqueue(pattern: edited)
+        second.toneHz = nil
+        let deadline = ContinuousClock.now + .seconds(1)
+        while toneDeliveries.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
+        toneQueue.contact(true)
+        while toneDeliveries.count < 2 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
+        precondition(toneDeliveries == [edited, edited] && edited != .rhythm(second))
         print("Explorer bounds, pulse offsets, saved assignment, and queued snapshots passed.")
 
         var played: [HapticPattern] = []

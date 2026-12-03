@@ -66,15 +66,25 @@ func playTap(_ pattern: HapticPattern, percent: Double, signalAcceptance: Bool) 
                 let delay = start + offset - ProcessInfo.processInfo.systemUptime
                 if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             }
+            let toneHz: Int?
+            if case .rhythm(let rhythm) = pattern { toneHz = rhythm.toneHz } else { toneHz = nil }
             for pulse in pattern.pulses {
-                let shape: [String: Any] = [
+                var shape: [String: Any] = [
                     "BaseWaveform": ["Type": "Gaussian", "Amplitude": pulse.amplitude * gain, "DurationMS": pulse.widthMilliseconds],
                     "Tones": []
                 ]
+                var level: Float = 0 // Use the driver's default gain for the original Gaussian pulses.
+                if let toneHz {
+                    // Share the drive between the click and the sine. Scale both with the tap strength and volume.
+                    shape["BaseWaveform"] = ["Type": "Gaussian", "Amplitude": 18.0, "DurationMS": pulse.widthMilliseconds]
+                    shape["Tones"] = [["Type": "Sine", "FrequencykHz": Double(toneHz) / 1000,
+                                       "Amplitude": 0.5, "DurationMS": Double(ExplorerRhythm.toneWidthMS), "DelayMS": 0.0]]
+                    level = Float(pulse.amplitude / 36 * gain)
+                }
                 guard let waveform = createPulse(shape as CFDictionary, 0) else { throw TapError.driverRejected }
                 defer { Unmanaged<AnyObject>.fromOpaque(waveform).release() }
                 wait(until: pulse.position * pattern.profileDuration)
-                try accepted(actuate(waveform, handle, 0, 0, 0))
+                try accepted(actuate(waveform, handle, 0, level, 0))
             }
             wait(until: pattern.profileDuration)
         }
