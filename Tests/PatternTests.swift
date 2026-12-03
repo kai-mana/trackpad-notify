@@ -44,10 +44,11 @@ enum PatternTests {
         precondition(ExplorerRhythm(encoded: legacy.encoded) == legacy)
         precondition(first.toneHz == nil && legacy.toneHz == nil)
         precondition(ExplorerRhythm(encoded: second.encoded)?.toneHz == nil)
+        let durationWithoutTone = second.durationMS
         for hz in [100, 300, 600] {
             second.toneHz = hz
             precondition(HapticPattern(rawValue: second.encoded) == .rhythm(second))
-            precondition(second.durationMS == 450 + ExplorerRhythm.toneWidthMS)
+            precondition(second.durationMS == durationWithoutTone)
         }
         var bounded = second
         bounded.move(1, timeMS: 400, strength: 150)
