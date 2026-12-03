@@ -30,7 +30,7 @@ struct HapticsExplorer: View {
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            RhythmTimeline(rhythm: rhythm, selected: $selected, active: playing ? previewStatus.pulseIndex : nil)
+            RhythmTimeline(rhythm: $rhythm, selected: $selected, active: playing ? previewStatus.pulseIndex : nil)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
                     Text("Tap spacing")
@@ -79,54 +79,98 @@ struct HapticsExplorer: View {
 }
 
 private struct RhythmTimeline: View {
-    let rhythm: ExplorerRhythm
+    @Binding var rhythm: ExplorerRhythm
     @Binding var selected: Int
     let active: Int?
+    @State private var dragStartStrength: Int?
+
+    private let baseline: CGFloat = 79
+    private let plotHeight: CGFloat = 60
 
     var body: some View {
         GeometryReader { geometry in
-            let inset: CGFloat = 23
-            let span = max(250, ((rhythm.durationMS + 49) / 50) * 50)
-            let width = geometry.size.width - 2 * inset
-            let base: CGFloat = 79
+            let inset: CGFloat = 34
+            let lastOnset = (rhythm.strengths.count - 1) * rhythm.spacingMS
+            let scale = (geometry.size.width - 2 * inset) / CGFloat(max(140, lastOnset))
+            let distance = CGFloat(rhythm.spacingMS) * scale
+            let halfWidth = min(26, distance * 0.42)
+            let peaks = rhythm.strengths.enumerated().map { index, strength in
+                CGPoint(x: inset + CGFloat(index) * distance,
+                        y: baseline - CGFloat(strength) / 100 * plotHeight)
+            }
             ZStack(alignment: .topLeading) {
-                Canvas { context, _ in
-                    var grid = Path()
-                    for ms in stride(from: 0, through: span, by: 50) {
-                        let x = inset + CGFloat(ms) / CGFloat(span) * width
-                        grid.move(to: CGPoint(x: x, y: 10))
-                        grid.addLine(to: CGPoint(x: x, y: base))
+                Canvas { context, size in
+                    var guides = Path()
+                    for y in [baseline - plotHeight, baseline - plotHeight / 2] {
+                        guides.move(to: CGPoint(x: 8, y: y))
+                        guides.addLine(to: CGPoint(x: size.width - 8, y: y))
                     }
-                    context.stroke(grid, with: .color(.secondary.opacity(0.15)), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
-                    var baseline = Path()
-                    baseline.move(to: CGPoint(x: inset, y: base))
-                    baseline.addLine(to: CGPoint(x: inset + width, y: base))
-                    context.stroke(baseline, with: .color(.secondary.opacity(0.4)))
-                }
-                ForEach(rhythm.strengths.indices, id: \.self) { i in
-                    let height = CGFloat(rhythm.strengths[i]) * 0.59
-                    let x = inset + CGFloat(i * rhythm.spacingMS) / CGFloat(span) * width
-                    Button { selected = i } label: {
-                        VStack(spacing: 6) {
-                            Capsule()
-                                .fill(active == i ? Color.primary : Color.accentColor.opacity(selected == i ? 1 : 0.55))
-                                .frame(width: selected == i ? 10 : 8, height: height)
-                            Text("\(i + 1)").font(.caption.monospacedDigit().weight(selected == i ? .bold : .regular))
-                                .foregroundStyle(selected == i ? Color.accentColor : Color.secondary)
-                                .frame(height: 14)
+                    context.stroke(guides, with: .color(.secondary.opacity(0.18)),
+                                   style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+
+                    var curve = Path()
+                    curve.move(to: CGPoint(x: 8, y: baseline))
+                    // The driver supplies the Gaussian. Widen its schematic here so the shoulders are visible.
+                    let edge = exp(-4.5)
+                    for peak in peaks {
+                        for sample in -24...24 {
+                            let t = CGFloat(sample) / 24
+                            let amplitude = (exp(-4.5 * t * t) - edge) / (1 - edge)
+                            curve.addLine(to: CGPoint(x: peak.x + t * halfWidth,
+                                                      y: baseline - (baseline - peak.y) * amplitude))
                         }
-                        .frame(width: 27)
+                    }
+                    curve.addLine(to: CGPoint(x: size.width - 8, y: baseline))
+                    var fill = curve
+                    fill.closeSubpath()
+                    context.fill(fill, with: .color(.accentColor.opacity(0.08)))
+                    context.stroke(curve, with: .color(.accentColor.opacity(0.8)),
+                                   style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                }
+                .accessibilityHidden(true)
+
+                ForEach(peaks.indices, id: \.self) { i in
+                    let peak = peaks[i]
+                    Button { selected = i } label: {
+                        ZStack {
+                            if selected == i {
+                                Circle().strokeBorder(Color.accentColor, lineWidth: 1.25)
+                                    .frame(width: 14, height: 14)
+                            }
+                            Circle().fill(active == i ? Color.primary : Color.accentColor)
+                                .frame(width: active == i ? 9 : 6, height: active == i ? 9 : 6)
+                        }
+                        .frame(width: 30, height: 30)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .position(x: x, y: base - height / 2 + 10)
+                    .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("rhythmTimeline"))
+                        .onChanged { drag in
+                            selected = i
+                            let start = dragStartStrength ?? rhythm.strengths[i]
+                            dragStartStrength = start
+                            let value = start - Int((drag.translation.height / plotHeight * 100).rounded())
+                            let limits = ExplorerRhythm.strengthRange
+                            rhythm.strengths[i] = min(limits.upperBound, max(limits.lowerBound, value))
+                        }
+                        .onEnded { _ in dragStartStrength = nil })
+                    .position(peak)
                     .accessibilityLabel("Select tap \(i + 1)")
                     .accessibilityValue("\(rhythm.strengths[i]) percent, \(i * rhythm.spacingMS) milliseconds")
                     .accessibilityAddTraits(selected == i ? .isSelected : [])
+
+                    Text("\(i * rhythm.spacingMS) ms")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(selected == i ? Color.accentColor : Color.secondary)
+                        .fixedSize()
+                        .position(x: peak.x, y: baseline + 15)
+                        .accessibilityHidden(true)
                 }
             }
+            .coordinateSpace(name: "rhythmTimeline")
         }
         .frame(height: 110)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
+        .help("Drag a point up or down to change tap strength. Pulse widths are enlarged.")
     }
 }
