@@ -44,6 +44,18 @@ enum PatternTests {
         precondition(ExplorerRhythm(encoded: legacy.encoded) == legacy)
         precondition(first.toneHz == nil && legacy.toneHz == nil)
         precondition(ExplorerRhythm(encoded: second.encoded)?.toneHz == nil)
+        var varied = second
+        varied.setWidth(4.5, for: 0)
+        varied.setWidth(10.5, for: 3)
+        varied.move(0, timeMS: 21, strength: 81)
+        precondition(varied.taps[0].peakTimeMS == 23.25 && varied.durationMS == 460.5)
+        precondition(first.taps.allSatisfy { $0.widthMS == 6 } && legacy.taps.allSatisfy { $0.widthMS == 6 })
+        for hz in [nil, 1200] as [Int?] {
+            varied.toneHz = hz
+            precondition(ExplorerRhythm(encoded: varied.encoded) == varied)
+            let pattern = HapticPattern.rhythm(varied)
+            precondition(pattern.pulses.map(\.widthMilliseconds) == [4.5, 6, 6, 10.5])
+        }
         let durationWithoutTone = second.durationMS
         for hz in [100, 300, 600, 1200, 2400] {
             second.toneHz = hz
@@ -79,7 +91,9 @@ enum PatternTests {
                         "rhythm/90/", "rhythm/90/55,,45", "rhythm/90/10,10,10,10,10",
                         "rhythm2/", "rhythm2/0:85,", "rhythm2/660:101", "rhythm2/-1:10", "rhythm2/661:15",
                         "rhythm2/0:2", "rhythm2/0:85,34:45", "rhythm2/90:45,35:30", "rhythm2/0:85:1",
-                        "rhythm3/99/0:85", "rhythm3/2401/0:85", "rhythm3//0:85", "rhythm3/300/0:85,1:50"] {
+                        "rhythm3/99/0:85", "rhythm3/2401/0:85", "rhythm3//0:85", "rhythm3/300/0:85,1:50",
+                        "rhythm4/0/0:85", "rhythm4/0/0:85:0.5", "rhythm4/0/0:85:11", "rhythm4/0/0:85:4.25",
+                        "rhythm4/0/0:85:nan", "rhythm4/99/0:85:4"] {
             precondition(HapticPattern(rawValue: invalid) == nil)
         }
         settings.set("rhythm/90/85,45", forKey: ExplorerRhythm.savedKey)

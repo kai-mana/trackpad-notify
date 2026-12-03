@@ -46,7 +46,7 @@ struct HapticsExplorer: View {
                 .help("Remove selected tap")
                 .disabled(rhythm.taps.count == 1)
                 Spacer()
-                Text("\(rhythm.durationMS) ms total")
+                Text("\(rhythm.durationMS, format: .number.precision(.fractionLength(0...1))) ms total")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -70,6 +70,22 @@ struct HapticsExplorer: View {
                     .accessibilityLabel("Tap \(tapIndex + 1) strength")
                     .accessibilityValue("\(tap.strength) percent")
                 Text("\(tap.strength)%").monospacedDigit().frame(width: 38, alignment: .trailing)
+            }
+            .font(.callout)
+            HStack(spacing: 10) {
+                Text("Width")
+                Slider(value: Binding(get: { tap.widthMS }, set: { rhythm.setWidth($0, for: tapIndex) }),
+                       in: ExplorerRhythm.widthRangeMS)
+                    .accessibilityLabel("Tap \(tapIndex + 1) width")
+                    .accessibilityValue("\(tap.widthMS.formatted()) milliseconds")
+                    .accessibilityAdjustableAction { direction in
+                        let step = direction == .increment ? ExplorerRhythm.widthStepMS : -ExplorerRhythm.widthStepMS
+                        rhythm.setWidth(tap.widthMS + step, for: tapIndex)
+                    }
+                Text("\(tap.widthMS, format: .number) ms").monospacedDigit()
+                    .frame(width: 48, alignment: .trailing)
+                PulseDetail(tap: tap)
+                    .frame(width: 144, height: 48)
             }
             .font(.callout)
             Divider()
@@ -113,6 +129,42 @@ struct HapticsExplorer: View {
     }
 }
 
+private extension Path {
+    mutating func addEnvelope(for tap: ExplorerRhythm.Tap, startX: CGFloat, pointsPerMS: CGFloat,
+                              baseline: CGFloat, plotHeight: CGFloat) {
+        let width = CGFloat(tap.widthMS) * pointsPerMS
+        let height = CGFloat(tap.strength) / 100 * plotHeight
+        for sample in 0...48 {
+            let fraction = Double(sample) / 48
+            let amplitude = CGFloat(ExplorerRhythm.envelope(at: fraction * 2 - 1))
+            addLine(to: CGPoint(x: startX + CGFloat(fraction) * width, y: baseline - height * amplitude))
+        }
+    }
+}
+
+private struct PulseDetail: View {
+    let tap: ExplorerRhythm.Tap
+
+    var body: some View {
+        Canvas { context, size in
+            let inset: CGFloat = 16
+            let scale = (size.width - 2 * inset) / CGFloat(ExplorerRhythm.widthRangeMS.upperBound)
+            let baseline = size.height - 17
+            var curve = Path()
+            curve.move(to: CGPoint(x: inset, y: baseline))
+            curve.addEnvelope(for: tap, startX: inset, pointsPerMS: scale, baseline: baseline, plotHeight: baseline - 3)
+            curve.addLine(to: CGPoint(x: size.width - inset, y: baseline))
+            context.stroke(curve, with: .color(.accentColor), lineWidth: 1.5)
+            for ms in [0, 5, 10] {
+                let label = Text("\(ms) ms").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                context.draw(label, at: CGPoint(x: inset + CGFloat(ms) * scale, y: baseline + 9))
+            }
+        }
+        .accessibilityHidden(true)
+        .help("Selected pulse, measured from its start")
+    }
+}
+
 private struct RhythmTimeline: View {
     @Binding var rhythm: ExplorerRhythm
     @Binding var selected: Int
@@ -125,9 +177,10 @@ private struct RhythmTimeline: View {
     var body: some View {
         GeometryReader { geometry in
             let inset: CGFloat = 34
-            let scale = (geometry.size.width - 2 * inset) / CGFloat(ExplorerRhythm.lastTimeMS)
+            let timeSpan = Double(ExplorerRhythm.lastTimeMS) + ExplorerRhythm.widthRangeMS.upperBound
+            let scale = (geometry.size.width - 2 * inset) / CGFloat(timeSpan)
             let peaks = rhythm.taps.map { tap in
-                CGPoint(x: inset + CGFloat(tap.timeMS) * scale,
+                CGPoint(x: inset + CGFloat(tap.peakTimeMS) * scale,
                         y: baseline - CGFloat(tap.strength) / 100 * plotHeight)
             }
             ZStack(alignment: .topLeading) {
@@ -147,17 +200,9 @@ private struct RhythmTimeline: View {
                     }
                     var curve = Path()
                     curve.move(to: CGPoint(x: 8, y: baseline))
-                    // The driver supplies the Gaussian. Widen its schematic here so the shoulders are visible.
-                    for (i, peak) in peaks.enumerated() {
-                        let left = i == 0 ? CGFloat.infinity : peak.x - peaks[i - 1].x
-                        let right = i == peaks.count - 1 ? CGFloat.infinity : peaks[i + 1].x - peak.x
-                        let halfWidth = min(26, min(left, right) * 0.42)
-                        for sample in -24...24 {
-                            let t = CGFloat(sample) / 24
-                            let amplitude = CGFloat(ExplorerRhythm.envelope(at: Double(t)))
-                            curve.addLine(to: CGPoint(x: peak.x + t * halfWidth,
-                                                      y: baseline - (baseline - peak.y) * amplitude))
-                        }
+                    for tap in rhythm.taps {
+                        curve.addEnvelope(for: tap, startX: inset + CGFloat(tap.timeMS) * scale,
+                                          pointsPerMS: scale, baseline: baseline, plotHeight: plotHeight)
                     }
                     curve.addLine(to: CGPoint(x: size.width - 8, y: baseline))
                     var fill = curve
@@ -169,7 +214,9 @@ private struct RhythmTimeline: View {
                 .contentShape(Rectangle())
                 .onTapGesture { location in
                     guard (baseline - plotHeight...baseline).contains(location.y) else { return }
-                    let time = Int(((location.x - inset) / scale).rounded())
+                    let peakMS = Double((location.x - inset) / scale)
+                    guard (0...timeSpan).contains(peakMS) else { return }
+                    let time = min(ExplorerRhythm.lastTimeMS, max(0, Int((peakMS - ExplorerRhythm.defaultWidthMS / 2).rounded())))
                     let strength = Int(((baseline - location.y) / plotHeight * 100).rounded())
                     if let index = rhythm.addTap(timeMS: time, strength: strength) {
                         selected = index
@@ -203,7 +250,7 @@ private struct RhythmTimeline: View {
                         .onEnded { _ in dragStart = nil })
                     .position(peak)
                     .accessibilityLabel("Select tap \(i + 1)")
-                    .accessibilityValue("\(rhythm.taps[i].strength) percent, \(rhythm.taps[i].timeMS) milliseconds")
+                    .accessibilityValue("\(rhythm.taps[i].strength) percent, starts at \(rhythm.taps[i].timeMS) milliseconds, width \(rhythm.taps[i].widthMS.formatted()) milliseconds")
                     .accessibilityAddTraits(selected == i ? .isSelected : [])
                 }
             }

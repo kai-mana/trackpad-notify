@@ -59,7 +59,7 @@ enum HapticPattern: Hashable {
 
     var profileDuration: TimeInterval {
         switch self {
-        case .rhythm(let rhythm): Double(rhythm.durationMS) / 1000
+        case .rhythm(let rhythm): rhythm.durationMS / 1000
         case .flam: 0.120
         case .crescendo: 0.320
         case .gallop: 0.260
@@ -84,8 +84,8 @@ enum HapticPattern: Hashable {
         switch self {
         case .rhythm(let rhythm):
             rhythm.taps.map { tap in
-                Pulse(Double(tap.timeMS) / Double(rhythm.durationMS),
-                      width: Double(ExplorerRhythm.widthMS), amplitude: 36 * Double(tap.strength) / 100)
+                Pulse(Double(tap.timeMS) / rhythm.durationMS,
+                      width: tap.widthMS, amplitude: 36 * Double(tap.strength) / 100)
             }
         case .mediumTap: [] // Built-in actuator waveform.
         case .softTick: [Pulse(0, width: 5, amplitude: 23)]
@@ -110,6 +110,10 @@ struct ExplorerRhythm: Hashable {
     struct Tap: Hashable {
         var timeMS: Int
         var strength: Int
+        var widthMS = ExplorerRhythm.defaultWidthMS
+
+        var peakTimeMS: Double { Double(timeMS) + widthMS / 2 }
+        var endTimeMS: Double { Double(timeMS) + widthMS }
     }
 
     static let savedKey = "explorerRhythm"
@@ -120,7 +124,10 @@ struct ExplorerRhythm: Hashable {
         return (exp(-4.5 * position * position) - edge) / (1 - edge)
     }
 
-    static let widthMS = 6
+    static let defaultWidthMS = 6.0
+    // A 10.5 ms pulse occupies 252 of the duration field's 255 ticks on the 24 kHz encoder.
+    static let widthRangeMS = 1.0...10.5
+    static let widthStepMS = 0.5
     static let toneRangeHz = 100...2400
     var toneHz: Int?
     static let minimumGapMS = 35
@@ -128,13 +135,14 @@ struct ExplorerRhythm: Hashable {
     static let strengthRange = 10...100
     private static let maximumTaps = lastTimeMS / minimumGapMS + 1
     private static let maximumEncodedBytes =
-        "rhythm3/\(toneRangeHz.upperBound)/".utf8.count + maximumTaps * "\(lastTimeMS):\(strengthRange.upperBound),".utf8.count
+        "rhythm4/\(toneRangeHz.upperBound)/".utf8.count + maximumTaps * "\(lastTimeMS):\(strengthRange.upperBound):\(widthRangeMS.upperBound),".utf8.count
     private(set) var taps = [Tap(timeMS: 0, strength: 85), Tap(timeMS: 90, strength: 45)]
 
-    var durationMS: Int {
-        taps[taps.count - 1].timeMS + Self.widthMS
-    }
+    var durationMS: Double { taps[taps.count - 1].endTimeMS }
     var encoded: String {
+        if taps.contains(where: { $0.widthMS != Self.defaultWidthMS }) {
+            return "rhythm4/\(toneHz ?? 0)/" + taps.map { "\($0.timeMS):\($0.strength):\($0.widthMS)" }.joined(separator: ",")
+        }
         let prefix = toneHz.map { "rhythm3/\($0)/" } ?? "rhythm2/"
         return prefix + taps.map { "\($0.timeMS):\($0.strength)" }.joined(separator: ",")
     }
@@ -154,18 +162,26 @@ struct ExplorerRhythm: Hashable {
             guard decoded.count == strengths.count else { return nil }
         } else {
             let tapList: Substring
+            let includesWidths = parts[0] == "rhythm4"
             if parts.count == 2, parts[0] == "rhythm2" {
                 tapList = parts[1]
-            } else if parts.count == 3, parts[0] == "rhythm3",
-                      let hz = Int(parts[1]), Self.toneRangeHz.contains(hz) {
-                toneHz = hz
+            } else if parts.count == 3, parts[0] == "rhythm3" || includesWidths,
+                      let hz = Int(parts[1]), Self.toneRangeHz.contains(hz) || (includesWidths && hz == 0) {
+                toneHz = hz == 0 ? nil : hz
                 tapList = parts[2]
             } else { return nil }
             let points = tapList.split(separator: ",", omittingEmptySubsequences: false)
             decoded = points.compactMap { point in
-                let pair = point.split(separator: ":", omittingEmptySubsequences: false)
-                guard pair.count == 2, let time = Int(pair[0]), let strength = Int(pair[1]) else { return nil }
-                return Tap(timeMS: time, strength: strength)
+                let fields = point.split(separator: ":", omittingEmptySubsequences: false)
+                guard fields.count == (includesWidths ? 3 : 2),
+                      let time = Int(fields[0]), let strength = Int(fields[1]) else { return nil }
+                var tap = Tap(timeMS: time, strength: strength)
+                if includesWidths {
+                    guard let width = Double(fields[2]), Self.widthRangeMS.contains(width),
+                          width.truncatingRemainder(dividingBy: Self.widthStepMS) == 0 else { return nil }
+                    tap.widthMS = width
+                }
+                return tap
             }
             guard decoded.count == points.count else { return nil }
         }
@@ -183,8 +199,14 @@ struct ExplorerRhythm: Hashable {
 
     mutating func move(_ index: Int, timeMS: Int, strength: Int) {
         let range = timeRange(for: index)
-        taps[index] = Tap(timeMS: min(range.upperBound, max(range.lowerBound, timeMS)),
-                          strength: min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, strength)))
+        taps[index].timeMS = min(range.upperBound, max(range.lowerBound, timeMS))
+        taps[index].strength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, strength))
+    }
+
+    mutating func setWidth(_ widthMS: Double, for index: Int) {
+        guard widthMS.isFinite else { return }
+        let rounded = (widthMS / Self.widthStepMS).rounded() * Self.widthStepMS
+        taps[index].widthMS = min(Self.widthRangeMS.upperBound, max(Self.widthRangeMS.lowerBound, rounded))
     }
 
     var suggestedTapTimeMS: Int? {
