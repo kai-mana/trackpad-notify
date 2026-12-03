@@ -114,6 +114,12 @@ struct ExplorerRhythm: Hashable {
 
     static let savedKey = "explorerRhythm"
     static let assignment = "myRhythm"
+    // Normalized Gaussian used for the editor curve and the pitched pulse's amplitude envelope.
+    static func envelope(at position: Double) -> Double {
+        let edge = exp(-4.5)
+        return (exp(-4.5 * position * position) - edge) / (1 - edge)
+    }
+
     static let widthMS = 6
     static let toneRangeHz = 100...2400
     var toneHz: Int?

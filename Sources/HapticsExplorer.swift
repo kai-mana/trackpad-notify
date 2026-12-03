@@ -148,14 +148,13 @@ private struct RhythmTimeline: View {
                     var curve = Path()
                     curve.move(to: CGPoint(x: 8, y: baseline))
                     // The driver supplies the Gaussian. Widen its schematic here so the shoulders are visible.
-                    let edge = exp(-4.5)
                     for (i, peak) in peaks.enumerated() {
                         let left = i == 0 ? CGFloat.infinity : peak.x - peaks[i - 1].x
                         let right = i == peaks.count - 1 ? CGFloat.infinity : peaks[i + 1].x - peak.x
                         let halfWidth = min(26, min(left, right) * 0.42)
                         for sample in -24...24 {
                             let t = CGFloat(sample) / 24
-                            let amplitude = (exp(-4.5 * t * t) - edge) / (1 - edge)
+                            let amplitude = CGFloat(ExplorerRhythm.envelope(at: Double(t)))
                             curve.addLine(to: CGPoint(x: peak.x + t * halfWidth,
                                                       y: baseline - (baseline - peak.y) * amplitude))
                         }

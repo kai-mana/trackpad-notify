@@ -28,6 +28,30 @@ func builtInTrackpadID() throws -> UInt64 {
     return deviceID
 }
 
+private func envelopedSine(hz: Int, widthMS: Double, strength: Double) -> [[String: Any]] {
+    // Five nested sine bursts approximate a bell: each adds only the difference
+    // from the previous level, then drops out in reverse order after the peak.
+    let count = 5
+    let periodMS = 1000 / Double(hz)
+    let layerSpacing = widthMS / Double(2 * count)
+    let phaseOrigin = 2 * layerSpacing
+    var previousLevel = 0.0
+    return (0..<count).map { layer in
+        let nominalStart = Double(layer) * layerSpacing
+        // Keep overlapping oscillators near the same phase so they reinforce one another.
+        let alignedStart = phaseOrigin + ((nominalStart - phaseOrigin) / periodMS).rounded() * periodMS
+        let tolerance = periodMS / 8
+        let nearPhase = min(alignedStart + tolerance, max(alignedStart - tolerance, nominalStart))
+        let start = layer == 0 ? 0 : min(Double(count - 1) * layerSpacing, max(0, nearPhase))
+        let position = (Double(layer) + 0.5) / Double(count) - 1
+        let level = layer == count - 1 ? 1 : ExplorerRhythm.envelope(at: position)
+        let amplitude = (level - previousLevel) * strength
+        previousLevel = level
+        return ["Type": "Sine", "FrequencykHz": Double(hz) / 1000, "Amplitude": amplitude,
+                "DelayMS": start, "DurationMS": widthMS - 2 * start]
+    }
+}
+
 func playTap(_ pattern: HapticPattern, percent: Double, signalAcceptance: Bool) throws {
     guard percent.isFinite, (0...100).contains(percent) else { throw TapError.invalidVolume }
     guard percent > 0 else { return } // Zero is a default-strength sentinel in the private API.
@@ -75,21 +99,16 @@ func playTap(_ pattern: HapticPattern, percent: Double, signalAcceptance: Bool) 
                     "Tones": []
                 ]
                 if let hz = toneHz {
-                    // Light selects the first multiplier pair. Zero base gain preserves the authored
-                    // Gaussian amplitude, while a nonzero tone gain is required to encode the sine.
-                    shape["BaseMultipliers"] = ["Light": 0.0]
-                    shape["ToneMultipliers"] = ["Light": 1.0]
-                    shape["Tones"] = [["Type": "Sine", "FrequencykHz": Double(hz) / 1000,
-                                       "DurationMS": pulse.widthMilliseconds, "DelayMS": 0.0,
-                                       "Amplitude": 0.25 * amplitude / 36]]
+                    shape["BaseWaveform"] = ["Type": "Gaussian", "Amplitude": 0.0, "DurationMS": pulse.widthMilliseconds]
+                    // Revision 10's factory tone-only profiles use a normalized peak of 0.33.
+                    shape["Tones"] = envelopedSine(hz: hz, widthMS: pulse.widthMilliseconds,
+                                                   strength: 0.33 * amplitude / 36)
                 }
                 guard let waveform = createPulse(shape as CFDictionary, 0) else { throw TapError.driverRejected }
                 defer { Unmanaged<AnyObject>.fromOpaque(waveform).release() }
                 let onset = pulse.position * pattern.profileDuration
                 wait(until: onset)
-                let useToneMultipliers = toneHz != nil
-                try accepted(actuate(waveform, handle, useToneMultipliers ? 1 : 0,
-                                     useToneMultipliers ? 1 : 0, 0))
+                try accepted(actuate(waveform, handle, 0, toneHz == nil ? 0 : 1, 0))
             }
             wait(until: pattern.profileDuration)
         }
