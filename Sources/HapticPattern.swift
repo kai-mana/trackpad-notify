@@ -5,8 +5,12 @@ enum HapticVolume {
     static let defaultPercent = 70.0
 
     static func percent(in defaults: UserDefaults) -> Double {
+        readPercent(key, in: defaults) ?? defaultPercent
+    }
+
+    static func readPercent(_ key: String, in defaults: UserDefaults) -> Double? {
         guard let stored = defaults.object(forKey: key) as? NSNumber,
-              stored.doubleValue.isFinite else { return defaultPercent }
+              stored.doubleValue.isFinite else { return nil }
         return min(100, max(0, stored.doubleValue))
     }
 }
@@ -114,6 +118,9 @@ struct ExplorerRhythm: Hashable {
     static let minimumGapMS = 35
     static let lastTimeMS = 660
     static let strengthRange = 10...100
+    private static let maximumTaps = lastTimeMS / minimumGapMS + 1
+    private static let maximumEncodedBytes =
+        "rhythm2/".utf8.count + maximumTaps * "\(lastTimeMS):\(strengthRange.upperBound),".utf8.count
     private(set) var taps = [Tap(timeMS: 0, strength: 85), Tap(timeMS: 90, strength: 45)]
 
     var durationMS: Int { taps[taps.count - 1].timeMS + Self.widthMS }
@@ -124,11 +131,12 @@ struct ExplorerRhythm: Hashable {
     init() {}
 
     init?(encoded: String) {
-        guard encoded.utf8.count < 48 else { return nil }
+        guard encoded.utf8.count <= Self.maximumEncodedBytes else { return nil }
         let parts = encoded.split(separator: "/", omittingEmptySubsequences: false)
         let decoded: [Tap]
         if parts.count == 3, parts[0] == "rhythm", let spacing = Int(parts[1]), (35...220).contains(spacing) {
             let strengths = parts[2].split(separator: ",", omittingEmptySubsequences: false)
+            guard (1...4).contains(strengths.count) else { return nil }
             decoded = strengths.enumerated().compactMap { index, value in
                 Int(value).map { Tap(timeMS: index * spacing, strength: $0) }
             }
@@ -142,7 +150,7 @@ struct ExplorerRhythm: Hashable {
             }
             guard decoded.count == points.count else { return nil }
         } else { return nil }
-        guard (1...4).contains(decoded.count),
+        guard (1...Self.maximumTaps).contains(decoded.count),
               decoded.allSatisfy({ (0...Self.lastTimeMS).contains($0.timeMS) && Self.strengthRange.contains($0.strength) }),
               zip(decoded, decoded.dropFirst()).allSatisfy({ $1.timeMS - $0.timeMS >= Self.minimumGapMS }) else { return nil }
         taps = decoded
@@ -160,22 +168,26 @@ struct ExplorerRhythm: Hashable {
                           strength: min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, strength)))
     }
 
-    mutating func setCount(_ count: Int) {
-        guard (1...4).contains(count) else { return }
-        taps = Array(taps.prefix(count))
-        while taps.count < count {
-            let last = taps[taps.count - 1]
-            if last.timeMS + Self.minimumGapMS <= Self.lastTimeMS {
-                let gap = taps.count > 1 ? last.timeMS - taps[taps.count - 2].timeMS : 90
-                taps.append(Tap(timeMS: min(Self.lastTimeMS, last.timeMS + gap), strength: last.strength))
-            } else {
-                // No room after the last tap. Insert into the widest gap without shifting existing taps.
-                let times = [-Self.minimumGapMS] + taps.map(\.timeMS)
-                let index = taps.indices.max { times[$0 + 1] - times[$0] < times[$1 + 1] - times[$1] }!
-                let midpoint = (times[index] + times[index + 1]) / 2
-                taps.insert(Tap(timeMS: midpoint, strength: taps[index].strength), at: index)
-            }
-        }
+    var suggestedTapTimeMS: Int? {
+        let gap = Self.minimumGapMS
+        let times = [-gap] + taps.map(\.timeMS) + [Self.lastTimeMS + gap]
+        guard let (start, end) = zip(times, times.dropFirst()).max(by: { $0.1 - $0.0 < $1.1 - $1.0 }),
+              end - start >= 2 * gap else { return nil }
+        return (start + end) / 2
+    }
+
+    mutating func addTap(timeMS: Int, strength: Int) -> Int? {
+        guard (0...Self.lastTimeMS).contains(timeMS),
+              taps.allSatisfy({ abs($0.timeMS - timeMS) >= Self.minimumGapMS }) else { return nil }
+        let index = taps.firstIndex { $0.timeMS > timeMS } ?? taps.endIndex
+        taps.insert(Tap(timeMS: timeMS, strength: strength), at: index)
+        move(index, timeMS: timeMS, strength: strength)
+        return index
+    }
+
+    mutating func removeTap(at index: Int) {
+        guard taps.count > 1 else { return }
+        taps.remove(at: index)
     }
 }
 
@@ -210,6 +222,16 @@ enum NotificationSource: String, CaseIterable {
     }
 
     private var patternKey: String { "pattern." + rawValue }
+    private var volumeKey: String { "volume." + rawValue }
+
+    func volumeOverride(in defaults: UserDefaults) -> Double? {
+        HapticVolume.readPercent(volumeKey, in: defaults)
+    }
+
+    func setVolumeOverride(_ percent: Double?, in defaults: UserDefaults) {
+        if let percent { defaults.set(percent, forKey: volumeKey) }
+        else { defaults.removeObject(forKey: volumeKey) }
+    }
 
     func pattern(in defaults: UserDefaults) -> HapticPattern {
         let id = defaults.string(forKey: patternKey)

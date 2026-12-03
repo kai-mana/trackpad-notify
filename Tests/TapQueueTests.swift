@@ -7,7 +7,7 @@ enum TapQueueTests {
         let spacing = Duration.milliseconds(30)
         var starts: [ContinuousClock.Instant] = []
         var completion: CheckedContinuation<Bool, Never>?
-        let taps = TapQueue(arrivalSpacing: spacing, touchSpacing: spacing) { _, _ in
+        let taps = TapQueue(arrivalSpacing: spacing, touchSpacing: spacing) { _, _, _ in
             starts.append(clock.now)
             return await withCheckedContinuation { reply in
                 precondition(completion == nil, "Overlapping helpers")

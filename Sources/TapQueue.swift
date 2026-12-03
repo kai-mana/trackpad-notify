@@ -3,20 +3,24 @@ import Foundation
 @MainActor
 final class TapQueue {
     var onPreviewChanged: ((HapticPattern?, Bool) -> Void)?
-    private var nextPreview: (pattern: HapticPattern, color: TapColor)?
+    private var nextPreview: Playback?
     private var previewInProgress = false
     var onWaitingChanged: ((Int) -> Void)?
-    private struct Entry {
-        let id: Int
+    private struct Playback {
         let pattern: HapticPattern
         let color: TapColor
+        let volumePercent: Double?
+    }
+    private struct Entry {
+        let id: Int
+        let playback: Playback
         let request: String?
     }
 
     var waitingColor: TapColor? {
-        [arrivals.last, touchQueue.last].compactMap { $0 }.max { $0.id < $1.id }?.color
+        [arrivals.last, touchQueue.last].compactMap { $0 }.max { $0.id < $1.id }?.playback.color
     }
-    private let play: (HapticPattern, TapColor) async -> Bool
+    private let play: (HapticPattern, TapColor, Double?) async -> Bool
     private let arrivalSpacing: Duration
     private let touchSpacing: Duration
     private let clock = ContinuousClock()
@@ -46,23 +50,25 @@ final class TapQueue {
     }
 
     init(arrivalSpacing: Duration = .milliseconds(1500), touchSpacing: Duration = .milliseconds(200),
-         play: @escaping (HapticPattern, TapColor) async -> Bool) {
+         play: @escaping (HapticPattern, TapColor, Double?) async -> Bool) {
         self.arrivalSpacing = arrivalSpacing
         self.touchSpacing = touchSpacing
         self.play = play
     }
 
-    func preview(_ pattern: HapticPattern, color: TapColor = .red) {
+    func preview(_ pattern: HapticPattern, color: TapColor = .red, volumePercent: Double? = nil) {
         guard !suspended else { return }
-        nextPreview = (pattern, color)
+        nextPreview = Playback(pattern: pattern, color: color, volumePercent: volumePercent)
         startIfReady()
     }
 
-    func enqueue(_ count: Int = 1, pattern: HapticPattern = .mediumTap, color: TapColor = .red, request: String? = nil) {
+    func enqueue(_ count: Int = 1, pattern: HapticPattern = .mediumTap, color: TapColor = .red,
+                 volumePercent: Double? = nil, request: String? = nil) {
         guard count > 0 else { return }
         let ids = (lastID + 1)...(lastID + count)
         lastID = ids.upperBound
-        let entries = ids.map { Entry(id: $0, pattern: pattern, color: color, request: request) }
+        let playback = Playback(pattern: pattern, color: color, volumePercent: volumePercent)
+        let entries = ids.map { Entry(id: $0, playback: playback, request: request) }
         if minimumTouchID != nil {
             touchQueue.append(contentsOf: entries)
         } else {
@@ -121,7 +127,7 @@ final class TapQueue {
             previewInProgress = true
             onPreviewChanged?(pattern, false)
             Task {
-                let success = await play(pattern, preview.color)
+                let success = await play(pattern, preview.color, preview.volumePercent)
                 previewInProgress = false
                 onPreviewChanged?(nil, !success)
                 startIfReady()
@@ -154,7 +160,8 @@ final class TapQueue {
             playingRequest = entry.request
             resolvedWhilePlaying = false
             playingID = entry.id
-            let success = await play(entry.pattern, entry.color)
+            let playback = entry.playback
+            let success = await play(playback.pattern, playback.color, playback.volumePercent)
             if replay {
                 replayReadyAt = clock.now + touchSpacing
                 if !success && !resolvedWhilePlaying {

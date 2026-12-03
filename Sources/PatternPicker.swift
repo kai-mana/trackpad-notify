@@ -9,14 +9,17 @@ final class PreviewStatus: ObservableObject {
 
 struct PatternPicker: View {
     @ObservedObject var previewStatus: PreviewStatus
-    let preview: (HapticPattern, TapColor) -> Void
-    let enqueue: (HapticPattern, TapColor) -> Void
+    let preview: (HapticPattern, TapColor, Double?) -> Void
+    let enqueue: (HapticPattern, TapColor, Double?) -> Void
     @State private var assignments = Dictionary(uniqueKeysWithValues: NotificationSource.allCases.map {
         ($0, $0.pattern(in: .standard))
     })
     @AppStorage(HapticVolume.key) private var volumePercent = HapticVolume.defaultPercent
     @AppStorage(ExplorerRhythm.savedKey) private var savedRhythm = ""
     @State private var editing = NotificationSource.chatGPT
+    @State private var volumeOverrides = Dictionary(uniqueKeysWithValues: NotificationSource.allCases.compactMap { source in
+        source.volumeOverride(in: .standard).map { (source, $0) }
+    })
     @State private var colors = Dictionary(uniqueKeysWithValues: NotificationSource.allCases.map {
         ($0, $0.color(in: .standard))
     })
@@ -24,9 +27,17 @@ struct PatternPicker: View {
     private let queueWidth: CGFloat = 42
     private let columnWidth: CGFloat = 57
 
+    private var volumeOverride: Double? { volumeOverrides[editing] }
+    private var effectiveVolume: Double { volumeOverride ?? volumePercent }
+
+    private func setVolumeOverride(_ value: Double?) {
+        editing.setVolumeOverride(value, in: .standard)
+        volumeOverrides[editing] = value
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HapticVolumeSlider(label: "Volume", volumePercent: $volumePercent)
+            HapticVolumeSlider(label: "Global volume", volumePercent: $volumePercent)
             .padding(.horizontal, 8)
             .padding(.bottom, 12)
             HStack {
@@ -41,7 +52,15 @@ struct PatternPicker: View {
                 }
                 .fixedSize()
             }
-            .padding(.bottom, 10)
+            Toggle("Override volume", isOn: Binding(
+                get: { volumeOverride != nil }, set: { setVolumeOverride($0 ? volumePercent : nil) }
+            ))
+            .padding(.bottom, 5)
+            HapticVolumeSlider(label: "Notification volume", volumePercent: Binding(
+                get: { effectiveVolume }, set: { setVolumeOverride($0) }
+            ))
+            .disabled(volumeOverride == nil)
+            .padding(.bottom, 12)
             HStack(spacing: 0) {
                 Text("Queue").frame(width: queueWidth)
                 Text("Preview").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
@@ -54,7 +73,7 @@ struct PatternPicker: View {
             ForEach(HapticPattern.presets + (ExplorerRhythm(encoded: savedRhythm).map { [.rhythm($0)] } ?? []), id: \.self) { pattern in
                 let playing = previewStatus.playing == pattern
                 HStack(spacing: 0) {
-                    Button { enqueue(pattern, colors[editing] ?? .red) } label: {
+                    Button { enqueue(pattern, colors[editing] ?? .red, volumeOverride) } label: {
                         Image(systemName: "text.badge.plus")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Color.accentColor)
@@ -65,7 +84,7 @@ struct PatternPicker: View {
                     .accessibilityLabel("Queue " + pattern.title)
                     .help("Queue " + pattern.title + " as a notification")
 
-                    Button { preview(pattern, colors[editing] ?? .red) } label: {
+                    Button { preview(pattern, colors[editing] ?? .red, volumeOverride) } label: {
                         HStack(spacing: 9) {
                             Image(systemName: playing ? "waveform" : "play.fill")
                                 .font(.system(size: 10, weight: .semibold))
@@ -74,7 +93,7 @@ struct PatternPicker: View {
                                 .background(Color.accentColor.opacity(0.10), in: Circle())
                             Text(pattern.title).font(.system(size: 13, weight: .medium))
                             Spacer(minLength: 6)
-                            PatternGlyph(pattern: pattern, gain: volumePercent / 100)
+                            PatternGlyph(pattern: pattern, gain: effectiveVolume / 100)
                                 .frame(width: 49, height: 18)
                                 .accessibilityHidden(true)
                         }
@@ -131,7 +150,7 @@ struct HapticVolumeSlider: View {
         HStack(spacing: 10) {
             Text(label)
             Slider(value: Binding(get: { volumePercent }, set: { volumePercent = $0.rounded() }), in: 0...100)
-                .accessibilityLabel("Haptic volume")
+                .accessibilityLabel(label)
                 .accessibilityValue("\(Int(volumePercent.rounded())) percent")
             Text(volumePercent / 100, format: .percent.precision(.fractionLength(0)))
                 .monospacedDigit()

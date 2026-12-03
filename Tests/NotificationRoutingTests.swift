@@ -6,7 +6,7 @@ enum NotificationRoutingTests {
         let clock = ContinuousClock()
         let spacing = Duration.milliseconds(30)
         var completion: CheckedContinuation<Bool, Never>?
-        let taps = TapQueue(arrivalSpacing: spacing, touchSpacing: spacing) { _, _ in
+        let taps = TapQueue(arrivalSpacing: spacing, touchSpacing: spacing) { _, _, _ in
             precondition(completion == nil)
             return await withCheckedContinuation { completion = $0 }
         }

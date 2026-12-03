@@ -2,15 +2,17 @@ import SwiftUI
 
 struct HapticsExplorer: View {
     @ObservedObject var previewStatus: PreviewStatus
-    let preview: (HapticPattern) -> Void
-    let enqueue: (HapticPattern) -> Void
+    let preview: (HapticPattern, Double) -> Void
+    let enqueue: (HapticPattern, Double) -> Void
 
-    @AppStorage(HapticVolume.key) private var volumePercent = HapticVolume.defaultPercent
+    @AppStorage(HapticVolume.key) private var globalVolumePercent = HapticVolume.defaultPercent
     @AppStorage(ExplorerRhythm.savedKey) private var saved = ""
     @State private var rhythm = UserDefaults.standard.string(forKey: ExplorerRhythm.savedKey)
         .flatMap(ExplorerRhythm.init(encoded:)) ?? ExplorerRhythm()
     @State private var selected = 0
+    @State private var previewVolume: Double?
 
+    private var volumePercent: Double { previewVolume ?? globalVolumePercent }
     private var pattern: HapticPattern { .rhythm(rhythm) }
     private var playing: Bool { previewStatus.playing == pattern }
     private var tapIndex: Int { min(selected, rhythm.taps.count - 1) }
@@ -21,15 +23,26 @@ struct HapticsExplorer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Picker("Taps", selection: Binding(get: { rhythm.taps.count }, set: { count in
-                    let previous = tap
-                    rhythm.setCount(count)
-                    selected = rhythm.taps.firstIndex(of: previous) ?? count - 1
-                })) {
-                    ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
+                Button {
+                    if let time = rhythm.suggestedTapTimeMS,
+                       let index = rhythm.addTap(timeMS: time, strength: tap.strength) {
+                        selected = index
+                    }
+                } label: {
+                    Image(systemName: "plus")
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
+                .accessibilityLabel("Add tap")
+                .help("Add tap")
+                .disabled(rhythm.suggestedTapTimeMS == nil)
+                Button {
+                    rhythm.removeTap(at: tapIndex)
+                    selected = tapIndex
+                } label: {
+                    Image(systemName: "minus")
+                }
+                .accessibilityLabel("Remove selected tap")
+                .help("Remove selected tap")
+                .disabled(rhythm.taps.count == 1)
                 Spacer()
                 Text("\(rhythm.durationMS) ms total")
                     .font(.callout.monospacedDigit())
@@ -58,14 +71,16 @@ struct HapticsExplorer: View {
             }
             .font(.callout)
             Divider()
-            HapticVolumeSlider(label: "Overall volume", volumePercent: $volumePercent)
+            HapticVolumeSlider(label: "Preview volume", volumePercent: Binding(
+                get: { volumePercent }, set: { previewVolume = $0 }
+            ))
                 .font(.callout)
             HStack(spacing: 8) {
-                Button { preview(pattern) } label: {
+                Button { preview(pattern, volumePercent) } label: {
                     Label(playing ? "Playing" : "Play", systemImage: playing ? "waveform" : "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                Button { enqueue(pattern) } label: { Label("Queue", systemImage: "text.badge.plus") }
+                Button { enqueue(pattern, volumePercent) } label: { Label("Queue", systemImage: "text.badge.plus") }
                 .help("Play with notification queue and touch replay")
                 Spacer()
                 Button(alreadySaved ? "Saved to Patterns" : "Save to Patterns") {
@@ -136,6 +151,15 @@ private struct RhythmTimeline: View {
                     context.stroke(curve, with: .color(.accentColor.opacity(0.8)),
                                    style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    guard (baseline - plotHeight...baseline).contains(location.y) else { return }
+                    let time = Int(((location.x - inset) / scale).rounded())
+                    let strength = Int(((baseline - location.y) / plotHeight * 100).rounded())
+                    if let index = rhythm.addTap(timeMS: time, strength: strength) {
+                        selected = index
+                    }
+                }
                 .accessibilityHidden(true)
 
                 ForEach(peaks.indices, id: \.self) { i in
@@ -172,6 +196,6 @@ private struct RhythmTimeline: View {
         }
         .frame(height: 136)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
-        .help("Drag left or right for time, up or down for strength. Pulse widths are enlarged.")
+        .help("Click the graph to add a tap. Drag a point to set its time and strength.")
     }
 }

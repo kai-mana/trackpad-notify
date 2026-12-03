@@ -2,7 +2,9 @@
 
 A macOS menu bar app that taps your MacBook’s built-in Force Touch trackpad for Zulip messages and ChatGPT Work events. Choose a pattern and color for each event in **Patterns…**.
 
-Open **Haptics Explorer…** to build a rhythm with up to four taps. Drag each point left or right to set its time and up or down to set its strength, then play or queue the rhythm. Taps stay at least 35 ms apart. The graph widens each 6 ms Gaussian pulse so you can see its shape. **Overall volume** sets the level for all previews and notifications. **Save to Patterns** updates **My Rhythm** wherever you’ve assigned it.
+Open **Haptics Explorer…** and click the graph to add taps. Drag a point to set its time and strength. Taps stay at least 35 ms apart. The graph widens each 6 ms Gaussian pulse so you can see its shape. **Preview volume** applies to Play and Queue in the explorer. **Save to Patterns** updates **My Rhythm** wherever you’ve assigned it.
+
+In **Patterns…**, **Global volume** sets the default. Choose a notification under **Editing** and enable **Override volume** to set its own volume for previews and incoming notifications.
 
 ## How a notification plays
 

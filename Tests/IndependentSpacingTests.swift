@@ -8,7 +8,7 @@ enum IndependentSpacingTests {
         let touchSpacing = Duration.milliseconds(200)
         var starts: [ContinuousClock.Instant] = []
         var finish: CheckedContinuation<Bool, Never>?
-        let taps = TapQueue() { _, _ in
+        let taps = TapQueue() { _, _, _ in
             precondition(finish == nil, "Actuator commands overlapped")
             starts.append(clock.now)
             return await withCheckedContinuation { finish = $0 }

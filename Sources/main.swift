@@ -22,8 +22,8 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var retryAt = 0.0
     private let contacts = ContactMonitor()
     private var icon: StatusIcon?
-    private lazy var taps = TapQueue { [weak self] pattern, color in
-        return await MenuApp.runTapHelper(pattern) { strength in
+    private lazy var taps = TapQueue { [weak self] pattern, color, volumePercent in
+        return await MenuApp.runTapHelper(pattern, volumePercent: volumePercent) { strength in
             self?.log.debug("Actuator accepted \(pattern.rawValue, privacy: .public) pulse (\(color.rawValue, privacy: .public))")
             if let self, self.previewStatus.playing == pattern {
                 self.previewStatus.pulseIndex = (self.previewStatus.pulseIndex ?? -1) + 1
@@ -59,8 +59,12 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         picker.hidesOnDeactivate = false
         picker.contentViewController = NSHostingController(rootView: PatternPicker(
             previewStatus: previewStatus,
-            preview: { [weak self] pattern, color in self?.taps.preview(pattern, color: color) },
-            enqueue: { [weak self] pattern, color in self?.taps.enqueue(pattern: pattern, color: color) }
+            preview: { [weak self] pattern, color, volume in
+                self?.taps.preview(pattern, color: color, volumePercent: volume)
+            },
+            enqueue: { [weak self] pattern, color, volume in
+                self?.taps.enqueue(pattern: pattern, color: color, volumePercent: volume)
+            }
         ))
 
         explorer.title = "Haptics Explorer"
@@ -68,8 +72,12 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         explorer.hidesOnDeactivate = false
         explorer.contentViewController = NSHostingController(rootView: HapticsExplorer(
             previewStatus: previewStatus,
-            preview: { [weak self] pattern in self?.taps.preview(pattern, color: .blue) },
-            enqueue: { [weak self] pattern in self?.taps.enqueue(pattern: pattern, color: .blue) }
+            preview: { [weak self] pattern, volume in
+                self?.taps.preview(pattern, color: .blue, volumePercent: volume)
+            },
+            enqueue: { [weak self] pattern, volume in
+                self?.taps.enqueue(pattern: pattern, color: .blue, volumePercent: volume)
+            }
         ))
 
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(receiveHook(_:)),
@@ -184,14 +192,16 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard count > 0 else { return }
         let pattern = source.pattern(in: defaults)
         log.notice("Queue event \(source.rawValue, privacy: .public), pattern \(pattern.rawValue, privacy: .public)")
-        taps.enqueue(count, pattern: pattern, color: source.color(in: defaults), request: request)
+        taps.enqueue(count, pattern: pattern, color: source.color(in: defaults),
+                     volumePercent: source.volumeOverride(in: defaults), request: request)
     }
 
-    private static func runTapHelper(_ pattern: HapticPattern, onActuation: @escaping @MainActor (CGFloat) -> Void) async -> Bool {
+    private static func runTapHelper(_ pattern: HapticPattern, volumePercent: Double?,
+                                     onActuation: @escaping @MainActor (CGFloat) -> Void) async -> Bool {
         let task = Process()
         let output = Pipe()
         task.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TrackpadTap")
-        let volume = HapticVolume.percent(in: .standard)
+        let volume = volumePercent ?? HapticVolume.percent(in: .standard)
         task.arguments = ["--signal-tap", pattern.rawValue, String(volume)]
         task.standardOutput = output
         do { try task.run() }

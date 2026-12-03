@@ -19,14 +19,22 @@ enum PatternTests {
         let reloaded = UserDefaults(suiteName: suite)!
         precondition(NotificationSource.zulip.pattern(in: reloaded) == .heartbeat)
         precondition(NotificationSource.chatGPT.pattern(in: reloaded) == .ripple)
+        NotificationSource.zulip.setVolumeOverride(32, in: settings)
+        NotificationSource.question.setVolumeOverride(0, in: settings)
+        precondition(NotificationSource.zulip.volumeOverride(in: reloaded) == 32)
+        precondition(NotificationSource.question.volumeOverride(in: reloaded) == 0)
+        precondition(NotificationSource.chatGPT.volumeOverride(in: reloaded) == nil)
+        precondition(HapticVolume.percent(in: reloaded) == 100)
+        NotificationSource.question.setVolumeOverride(nil, in: settings)
+        precondition(NotificationSource.question.volumeOverride(in: reloaded) == nil)
 
         for preset in HapticPattern.presets {
             precondition(HapticPattern(rawValue: preset.rawValue) == preset)
         }
         let first = ExplorerRhythm()
         var second = first
-        second.setCount(4)
-        second.move(3, timeMS: 450, strength: 100)
+        precondition(second.addTap(timeMS: 450, strength: 100) == 2)
+        precondition(second.addTap(timeMS: 180, strength: 45) == 2)
         second.move(1, timeMS: 120, strength: 39)
         second.move(0, timeMS: 20, strength: 85)
         precondition(second.taps.map(\.timeMS) == [20, 120, 180, 450])
@@ -39,12 +47,20 @@ enum PatternTests {
         precondition(bounded.taps[1] == .init(timeMS: 145, strength: 100))
         bounded.move(1, timeMS: 0, strength: 0)
         precondition(bounded.taps[1] == .init(timeMS: 55, strength: 10))
-        var end = ExplorerRhythm(encoded: "rhythm2/660:40")!
-        end.setCount(4)
-        precondition(end.taps.count == 4 && end.taps.last?.timeMS == 660)
-        precondition(ExplorerRhythm(encoded: end.encoded) == end)
-        end.setCount(1)
-        precondition(end.taps.count == 1)
+        var dense = ExplorerRhythm(encoded: "rhythm2/660:40")!
+        for _ in 0..<7 {
+            let time = dense.suggestedTapTimeMS!
+            precondition(dense.addTap(timeMS: time, strength: 100) != nil)
+        }
+        precondition(dense.taps.count == 8 && dense.taps.last?.timeMS == 660)
+        precondition(ExplorerRhythm(encoded: dense.encoded) == dense)
+        precondition(dense.addTap(timeMS: 659, strength: 65) == nil)
+        let snapshotBeforeRemove = dense.taps
+        dense.removeTap(at: 3)
+        precondition(dense.taps == Array(snapshotBeforeRemove.prefix(3)) + snapshotBeforeRemove.dropFirst(4))
+        while dense.taps.count > 1 { dense.removeTap(at: 0) }
+        dense.removeTap(at: 0)
+        precondition(dense.taps.count == 1)
         precondition(HapticPattern(rawValue: second.encoded) == .rhythm(second))
         let edited = HapticPattern.rhythm(second)
         precondition(edited.pulses.count == 4 && edited.pulses.last?.amplitude == 36)
@@ -54,8 +70,7 @@ enum PatternTests {
         for invalid in ["rhythm/0/90", "rhythm/999/30", "rhythm/90/0", "rhythm/90/101",
                         "rhythm/90/", "rhythm/90/55,,45", "rhythm/90/10,10,10,10,10",
                         "rhythm2/", "rhythm2/0:85,", "rhythm2/660:101", "rhythm2/-1:10", "rhythm2/661:15",
-                        "rhythm2/0:2", "rhythm2/0:85,34:45", "rhythm2/90:45,35:30", "rhythm2/0:85:1",
-                        "rhythm2/0:10,35:10,70:10,105:10,140:10"] {
+                        "rhythm2/0:2", "rhythm2/0:85,34:45", "rhythm2/90:45,35:30", "rhythm2/0:85:1"] {
             precondition(HapticPattern(rawValue: invalid) == nil)
         }
         settings.set("rhythm/90/85,45", forKey: ExplorerRhythm.savedKey)
@@ -67,7 +82,7 @@ enum PatternTests {
         print("Explorer bounds, pulse offsets, saved assignment, and queued snapshots passed.")
 
         var played: [HapticPattern] = []
-        let queue = TapQueue(arrivalSpacing: .milliseconds(5), touchSpacing: .milliseconds(5)) { pattern, _ in
+        let queue = TapQueue(arrivalSpacing: .milliseconds(5), touchSpacing: .milliseconds(5)) { pattern, _, _ in
             played.append(pattern)
             return true
         }
@@ -88,10 +103,12 @@ enum PatternTests {
         precondition(Array(played.dropFirst(3)) == [.ripple, .knock, .heartbeat, .heartbeat])
         precondition(queue.waitingForTouch == 0 && queue.pending == 0)
         var order: [HapticPattern] = []
+        var previewVolumes: [Double?] = []
         var release: CheckedContinuation<Bool, Never>?
-        let previews = TapQueue(arrivalSpacing: .zero, touchSpacing: .zero) { pattern, _ in
+        let previews = TapQueue(arrivalSpacing: .zero, touchSpacing: .zero) { pattern, _, volume in
             precondition(release == nil)
             order.append(pattern)
+            previewVolumes.append(volume)
             return await withCheckedContinuation { release = $0 }
         }
         func awaitPlayback(_ count: Int) async throws {
@@ -104,12 +121,12 @@ enum PatternTests {
             release = nil
             reply.resume(returning: true)
         }
-        previews.preview(.echo)
+        previews.preview(.echo, volumePercent: 43)
         try await awaitPlayback(1)
         precondition(previews.waitingForTouch == 0)
         previews.enqueue(pattern: .softTick)
-        previews.preview(.knock)
-        previews.preview(.ripple)
+        previews.preview(.knock, volumePercent: 51)
+        previews.preview(.ripple, volumePercent: 0)
         finishPlayback()
         try await awaitPlayback(2)
         finishPlayback()
@@ -117,14 +134,17 @@ enum PatternTests {
         finishPlayback()
         try await Task.sleep(for: .milliseconds(10))
         precondition(order == [.echo, .ripple, .softTick])
+        precondition(previewVolumes == [43, 0, nil])
         precondition(previews.waitingForTouch == 1 && previews.pending == 0)
         var colorsPlayed: [TapColor] = []
-        let colored = TapQueue(arrivalSpacing: .zero, touchSpacing: .zero) { _, color in
+        var queuedVolumes: [Double?] = []
+        let colored = TapQueue(arrivalSpacing: .zero, touchSpacing: .zero) { _, color, volume in
             colorsPlayed.append(color)
+            queuedVolumes.append(volume)
             return true
         }
         colored.enqueue(pattern: .doubleTap, color: .blue, request: "question")
-        colored.enqueue(pattern: .knock, color: .amber)
+        colored.enqueue(pattern: .knock, color: .amber, volumePercent: 33)
         func waitForColors(_ count: Int) async throws {
             let deadline = ContinuousClock.now + .seconds(1)
             while colorsPlayed.count < count && ContinuousClock.now < deadline {
@@ -138,6 +158,7 @@ enum PatternTests {
         colored.contact(true)
         try await waitForColors(3)
         precondition(colorsPlayed == [.amber, .blue, .amber])
+        precondition(queuedVolumes == [33, nil, 33])
         precondition(colored.waitingForTouch == 0)
         print("One-shot previews, rapid switching, and notification playback passed.")
         print("Source defaults, persistence, mixed-source queue and replayed assignments passed.")
