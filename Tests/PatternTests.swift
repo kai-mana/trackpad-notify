@@ -26,18 +26,39 @@ enum PatternTests {
         let first = ExplorerRhythm()
         var second = first
         second.setCount(4)
-        second.spacingMS = 150
-        second.strengths[3] = 100
-        precondition(second.strengths == [85, 45, 45, 100])
+        second.move(3, timeMS: 450, strength: 100)
+        second.move(1, timeMS: 120, strength: 39)
+        second.move(0, timeMS: 20, strength: 85)
+        precondition(second.taps.map(\.timeMS) == [20, 120, 180, 450])
+        precondition(second.taps.map(\.strength) == [85, 39, 45, 100])
+        let legacy = ExplorerRhythm(encoded: "rhythm/145/85,39,78,45")!
+        precondition(legacy.taps.map(\.timeMS) == [0, 145, 290, 435])
+        precondition(ExplorerRhythm(encoded: legacy.encoded) == legacy)
+        var bounded = second
+        bounded.move(1, timeMS: 400, strength: 150)
+        precondition(bounded.taps[1] == .init(timeMS: 145, strength: 100))
+        bounded.move(1, timeMS: 0, strength: 0)
+        precondition(bounded.taps[1] == .init(timeMS: 55, strength: 10))
+        var end = ExplorerRhythm(encoded: "rhythm2/660:40")!
+        end.setCount(4)
+        precondition(end.taps.count == 4 && end.taps.last?.timeMS == 660)
+        precondition(ExplorerRhythm(encoded: end.encoded) == end)
+        end.setCount(1)
+        precondition(end.taps.count == 1)
         precondition(HapticPattern(rawValue: second.encoded) == .rhythm(second))
         let edited = HapticPattern.rhythm(second)
         precondition(edited.pulses.count == 4 && edited.pulses.last?.amplitude == 36)
-        precondition(abs(edited.pulses[3].position * edited.profileDuration - 0.45) < 0.000001)
+        for (tap, pulse) in zip(second.taps, edited.pulses) {
+            precondition(abs(pulse.position * edited.profileDuration * 1000 - Double(tap.timeMS)) < 0.000001)
+        }
         for invalid in ["rhythm/0/90", "rhythm/999/30", "rhythm/90/0", "rhythm/90/101",
-                        "rhythm/90/", "rhythm/90/55,,45", "rhythm/90/10,10,10,10,10"] {
+                        "rhythm/90/", "rhythm/90/55,,45", "rhythm/90/10,10,10,10,10",
+                        "rhythm2/", "rhythm2/0:85,", "rhythm2/660:101", "rhythm2/-1:10", "rhythm2/661:15",
+                        "rhythm2/0:2", "rhythm2/0:85,34:45", "rhythm2/90:45,35:30", "rhythm2/0:85:1",
+                        "rhythm2/0:10,35:10,70:10,105:10,140:10"] {
             precondition(HapticPattern(rawValue: invalid) == nil)
         }
-        settings.set(first.encoded, forKey: ExplorerRhythm.savedKey)
+        settings.set("rhythm/90/85,45", forKey: ExplorerRhythm.savedKey)
         NotificationSource.question.assign(.rhythm(first), in: settings)
         let snapshot = NotificationSource.question.pattern(in: settings)
         settings.set(second.encoded, forKey: ExplorerRhythm.savedKey)

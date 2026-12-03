@@ -79,9 +79,9 @@ enum HapticPattern: Hashable {
     var pulses: [Pulse] {
         switch self {
         case .rhythm(let rhythm):
-            rhythm.strengths.enumerated().map { i, strength in
-                Pulse(Double(i * rhythm.spacingMS) / Double(rhythm.durationMS),
-                      width: Double(ExplorerRhythm.widthMS), amplitude: 36 * Double(strength) / 100)
+            rhythm.taps.map { tap in
+                Pulse(Double(tap.timeMS) / Double(rhythm.durationMS),
+                      width: Double(ExplorerRhythm.widthMS), amplitude: 36 * Double(tap.strength) / 100)
             }
         case .mediumTap: [] // Built-in actuator waveform.
         case .softTick: [Pulse(0, width: 5, amplitude: 23)]
@@ -102,42 +102,79 @@ enum HapticPattern: Hashable {
     }
 }
 
-// Only bounded, evenly spaced Gaussian pulses reach the helper, including from its CLI.
 struct ExplorerRhythm: Hashable {
+    struct Tap: Hashable {
+        var timeMS: Int
+        var strength: Int
+    }
+
     static let savedKey = "explorerRhythm"
     static let assignment = "myRhythm"
     static let widthMS = 6
-    static let spacingRange = 35...220
+    static let minimumGapMS = 35
+    static let lastTimeMS = 660
     static let strengthRange = 10...100
-    var spacingMS = 90
-    var strengths = [85, 45]
+    private(set) var taps = [Tap(timeMS: 0, strength: 85), Tap(timeMS: 90, strength: 45)]
 
-    var durationMS: Int { (strengths.count - 1) * spacingMS + Self.widthMS }
+    var durationMS: Int { taps[taps.count - 1].timeMS + Self.widthMS }
     var encoded: String {
-        "rhythm/\(spacingMS)/" + strengths.map(String.init).joined(separator: ",")
+        "rhythm2/" + taps.map { "\($0.timeMS):\($0.strength)" }.joined(separator: ",")
     }
 
     init() {}
 
     init?(encoded: String) {
-        guard encoded.utf8.count < 40 else { return nil }
+        guard encoded.utf8.count < 48 else { return nil }
         let parts = encoded.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0] == "rhythm", let spacing = Int(parts[1]),
-              Self.spacingRange.contains(spacing) else { return nil }
-        let values = parts[2].split(separator: ",", omittingEmptySubsequences: false)
-        let levels = values.compactMap { Int($0) }
-        guard (1...4).contains(values.count), levels.count == values.count,
-              levels.allSatisfy(Self.strengthRange.contains) else { return nil }
-        spacingMS = spacing
-        strengths = levels
+        let decoded: [Tap]
+        if parts.count == 3, parts[0] == "rhythm", let spacing = Int(parts[1]), (35...220).contains(spacing) {
+            let strengths = parts[2].split(separator: ",", omittingEmptySubsequences: false)
+            decoded = strengths.enumerated().compactMap { index, value in
+                Int(value).map { Tap(timeMS: index * spacing, strength: $0) }
+            }
+            guard decoded.count == strengths.count else { return nil }
+        } else if parts.count == 2, parts[0] == "rhythm2" {
+            let points = parts[1].split(separator: ",", omittingEmptySubsequences: false)
+            decoded = points.compactMap { point in
+                let pair = point.split(separator: ":", omittingEmptySubsequences: false)
+                guard pair.count == 2, let time = Int(pair[0]), let strength = Int(pair[1]) else { return nil }
+                return Tap(timeMS: time, strength: strength)
+            }
+            guard decoded.count == points.count else { return nil }
+        } else { return nil }
+        guard (1...4).contains(decoded.count),
+              decoded.allSatisfy({ (0...Self.lastTimeMS).contains($0.timeMS) && Self.strengthRange.contains($0.strength) }),
+              zip(decoded, decoded.dropFirst()).allSatisfy({ $1.timeMS - $0.timeMS >= Self.minimumGapMS }) else { return nil }
+        taps = decoded
+    }
+
+    func timeRange(for index: Int) -> ClosedRange<Int> {
+        let first = index == 0 ? 0 : taps[index - 1].timeMS + Self.minimumGapMS
+        let last = index == taps.count - 1 ? Self.lastTimeMS : taps[index + 1].timeMS - Self.minimumGapMS
+        return first...last
+    }
+
+    mutating func move(_ index: Int, timeMS: Int, strength: Int) {
+        let range = timeRange(for: index)
+        taps[index] = Tap(timeMS: min(range.upperBound, max(range.lowerBound, timeMS)),
+                          strength: min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, strength)))
     }
 
     mutating func setCount(_ count: Int) {
         guard (1...4).contains(count) else { return }
-        if count < strengths.count {
-            strengths.removeLast(strengths.count - count)
-        } else {
-            strengths.append(contentsOf: repeatElement(strengths.last ?? 70, count: count - strengths.count))
+        taps = Array(taps.prefix(count))
+        while taps.count < count {
+            let last = taps[taps.count - 1]
+            if last.timeMS + Self.minimumGapMS <= Self.lastTimeMS {
+                let gap = taps.count > 1 ? last.timeMS - taps[taps.count - 2].timeMS : 90
+                taps.append(Tap(timeMS: min(Self.lastTimeMS, last.timeMS + gap), strength: last.strength))
+            } else {
+                // No room after the last tap. Insert into the widest gap without shifting existing taps.
+                let times = [-Self.minimumGapMS] + taps.map(\.timeMS)
+                let index = taps.indices.max { times[$0 + 1] - times[$0] < times[$1 + 1] - times[$1] }!
+                let midpoint = (times[index] + times[index + 1]) / 2
+                taps.insert(Tap(timeMS: midpoint, strength: taps[index].strength), at: index)
+            }
         }
     }
 }

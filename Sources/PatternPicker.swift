@@ -26,18 +26,7 @@ struct PatternPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text("Volume")
-                Slider(value: Binding(get: { volumePercent }, set: { volumePercent = $0.rounded() }), in: 0...100)
-                    .accessibilityLabel("Haptic volume")
-                    .accessibilityValue("\(Int(volumePercent.rounded())) percent")
-                Text(volumePercent / 100, format: .percent.precision(.fractionLength(0)))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(minWidth: 44, alignment: .trailing)
-            }
+            HapticVolumeSlider(label: "Volume", volumePercent: $volumePercent)
             .padding(.horizontal, 8)
             .padding(.bottom, 12)
             HStack {
@@ -131,6 +120,26 @@ struct PatternPicker: View {
         .padding(14)
         .frame(width: 355 + queueWidth)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct HapticVolumeSlider: View {
+    let label: String
+    @Binding var volumePercent: Double
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label)
+            Slider(value: Binding(get: { volumePercent }, set: { volumePercent = $0.rounded() }), in: 0...100)
+                .accessibilityLabel("Haptic volume")
+                .accessibilityValue("\(Int(volumePercent.rounded())) percent")
+            Text(volumePercent / 100, format: .percent.precision(.fractionLength(0)))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 44, alignment: .trailing)
+        }
     }
 }
 

@@ -5,6 +5,7 @@ struct HapticsExplorer: View {
     let preview: (HapticPattern) -> Void
     let enqueue: (HapticPattern) -> Void
 
+    @AppStorage(HapticVolume.key) private var volumePercent = HapticVolume.defaultPercent
     @AppStorage(ExplorerRhythm.savedKey) private var saved = ""
     @State private var rhythm = UserDefaults.standard.string(forKey: ExplorerRhythm.savedKey)
         .flatMap(ExplorerRhythm.init(encoded:)) ?? ExplorerRhythm()
@@ -12,14 +13,18 @@ struct HapticsExplorer: View {
 
     private var pattern: HapticPattern { .rhythm(rhythm) }
     private var playing: Bool { previewStatus.playing == pattern }
-    private var tapIndex: Int { min(selected, rhythm.strengths.count - 1) }
+    private var tapIndex: Int { min(selected, rhythm.taps.count - 1) }
+
+    private var tap: ExplorerRhythm.Tap { rhythm.taps[tapIndex] }
+    private var alreadySaved: Bool { ExplorerRhythm(encoded: saved) == rhythm }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Picker("Taps", selection: Binding(get: { rhythm.strengths.count }, set: { count in
-                    selected = min(selected, count - 1)
+                Picker("Taps", selection: Binding(get: { rhythm.taps.count }, set: { count in
+                    let previous = tap
                     rhythm.setCount(count)
+                    selected = rhythm.taps.firstIndex(of: previous) ?? count - 1
                 })) {
                     ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
                 }
@@ -31,31 +36,30 @@ struct HapticsExplorer: View {
                     .foregroundStyle(.secondary)
             }
             RhythmTimeline(rhythm: $rhythm, selected: $selected, active: playing ? previewStatus.pulseIndex : nil)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
-                GridRow {
-                    Text("Tap spacing")
-                    Slider(value: Binding(get: { Double(rhythm.spacingMS) }, set: { rhythm.spacingMS = 5 * Int(($0 / 5).rounded()) }),
-                           in: Double(ExplorerRhythm.spacingRange.lowerBound)...Double(ExplorerRhythm.spacingRange.upperBound))
-                        .accessibilityAdjustableAction { direction in
-                            let delta = direction == .increment ? 5 : -5
-                            rhythm.spacingMS = min(220, max(35, rhythm.spacingMS + delta))
-                        }
-                        .accessibilityLabel("Tap spacing")
-                        .accessibilityValue("\(rhythm.spacingMS) milliseconds")
-                    Text("\(rhythm.spacingMS) ms").monospacedDigit()
+            HStack(spacing: 10) {
+                Text("Tap \(tapIndex + 1)").fontWeight(.medium)
+                Stepper(value: Binding(get: { tap.timeMS }, set: {
+                    rhythm.move(tapIndex, timeMS: $0, strength: tap.strength)
+                }), in: rhythm.timeRange(for: tapIndex)) {
+                    Text("\(tap.timeMS) ms").monospacedDigit().frame(width: 48, alignment: .trailing)
                 }
-                .disabled(rhythm.strengths.count == 1)
-                GridRow {
-                    Text("Tap \(tapIndex + 1) strength")
-                    Slider(value: Binding(get: { Double(rhythm.strengths[tapIndex]) },
-                                          set: { rhythm.strengths[tapIndex] = Int($0.rounded()) }), in: Double(ExplorerRhythm.strengthRange.lowerBound)...Double(ExplorerRhythm.strengthRange.upperBound))
-                        .accessibilityLabel("Tap \(tapIndex + 1) strength")
-                        .accessibilityValue("\(rhythm.strengths[tapIndex]) percent")
-                    Text("\(rhythm.strengths[tapIndex])%").monospacedDigit()
-                }
+                .fixedSize()
+                .accessibilityLabel("Tap \(tapIndex + 1) time")
+                .accessibilityValue("\(tap.timeMS) milliseconds")
+                Spacer(minLength: 12)
+                Text("Strength")
+                Slider(value: Binding(get: { Double(tap.strength) }, set: {
+                    rhythm.move(tapIndex, timeMS: tap.timeMS, strength: Int($0.rounded()))
+                }), in: Double(ExplorerRhythm.strengthRange.lowerBound)...Double(ExplorerRhythm.strengthRange.upperBound))
+                    .frame(maxWidth: 160)
+                    .accessibilityLabel("Tap \(tapIndex + 1) strength")
+                    .accessibilityValue("\(tap.strength) percent")
+                Text("\(tap.strength)%").monospacedDigit().frame(width: 38, alignment: .trailing)
             }
             .font(.callout)
             Divider()
+            HapticVolumeSlider(label: "Overall volume", volumePercent: $volumePercent)
+                .font(.callout)
             HStack(spacing: 8) {
                 Button { preview(pattern) } label: {
                     Label(playing ? "Playing" : "Play", systemImage: playing ? "waveform" : "play.fill")
@@ -64,16 +68,16 @@ struct HapticsExplorer: View {
                 Button { enqueue(pattern) } label: { Label("Queue", systemImage: "text.badge.plus") }
                 .help("Play with notification queue and touch replay")
                 Spacer()
-                Button(saved == rhythm.encoded ? "Saved to Patterns" : "Save to Patterns") {
+                Button(alreadySaved ? "Saved to Patterns" : "Save to Patterns") {
                     saved = rhythm.encoded
                 }
                 .help("Update My Rhythm for events that use it")
-                .disabled(saved == rhythm.encoded)
+                .disabled(alreadySaved)
             }
             if previewStatus.failed { Text("Trackpad preview unavailable").font(.caption) }
         }
         .padding(18)
-        .frame(width: 424)
+        .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -82,21 +86,18 @@ private struct RhythmTimeline: View {
     @Binding var rhythm: ExplorerRhythm
     @Binding var selected: Int
     let active: Int?
-    @State private var dragStartStrength: Int?
+    @State private var dragStart: ExplorerRhythm.Tap?
 
-    private let baseline: CGFloat = 79
-    private let plotHeight: CGFloat = 60
+    private let baseline: CGFloat = 103
+    private let plotHeight: CGFloat = 84
 
     var body: some View {
         GeometryReader { geometry in
             let inset: CGFloat = 34
-            let lastOnset = (rhythm.strengths.count - 1) * rhythm.spacingMS
-            let scale = (geometry.size.width - 2 * inset) / CGFloat(max(140, lastOnset))
-            let distance = CGFloat(rhythm.spacingMS) * scale
-            let halfWidth = min(26, distance * 0.42)
-            let peaks = rhythm.strengths.enumerated().map { index, strength in
-                CGPoint(x: inset + CGFloat(index) * distance,
-                        y: baseline - CGFloat(strength) / 100 * plotHeight)
+            let scale = (geometry.size.width - 2 * inset) / CGFloat(ExplorerRhythm.lastTimeMS)
+            let peaks = rhythm.taps.map { tap in
+                CGPoint(x: inset + CGFloat(tap.timeMS) * scale,
+                        y: baseline - CGFloat(tap.strength) / 100 * plotHeight)
             }
             ZStack(alignment: .topLeading) {
                 Canvas { context, size in
@@ -108,11 +109,19 @@ private struct RhythmTimeline: View {
                     context.stroke(guides, with: .color(.secondary.opacity(0.18)),
                                    style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
 
+                    for time in stride(from: 0, through: ExplorerRhythm.lastTimeMS, by: 100) {
+                        let x = inset + CGFloat(time) * scale
+                        let label = Text("\(time) ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        context.draw(label, at: CGPoint(x: x, y: baseline + 16))
+                    }
                     var curve = Path()
                     curve.move(to: CGPoint(x: 8, y: baseline))
                     // The driver supplies the Gaussian. Widen its schematic here so the shoulders are visible.
                     let edge = exp(-4.5)
-                    for peak in peaks {
+                    for (i, peak) in peaks.enumerated() {
+                        let left = i == 0 ? CGFloat.infinity : peak.x - peaks[i - 1].x
+                        let right = i == peaks.count - 1 ? CGFloat.infinity : peaks[i + 1].x - peak.x
+                        let halfWidth = min(26, min(left, right) * 0.42)
                         for sample in -24...24 {
                             let t = CGFloat(sample) / 24
                             let amplitude = (exp(-4.5 * t * t) - edge) / (1 - edge)
@@ -140,37 +149,29 @@ private struct RhythmTimeline: View {
                             Circle().fill(active == i ? Color.primary : Color.accentColor)
                                 .frame(width: active == i ? 9 : 6, height: active == i ? 9 : 6)
                         }
-                        .frame(width: 30, height: 30)
+                        .frame(width: min(30, CGFloat(ExplorerRhythm.minimumGapMS) * scale), height: 30)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("rhythmTimeline"))
                         .onChanged { drag in
                             selected = i
-                            let start = dragStartStrength ?? rhythm.strengths[i]
-                            dragStartStrength = start
-                            let value = start - Int((drag.translation.height / plotHeight * 100).rounded())
-                            let limits = ExplorerRhythm.strengthRange
-                            rhythm.strengths[i] = min(limits.upperBound, max(limits.lowerBound, value))
+                            let start = dragStart ?? rhythm.taps[i]
+                            dragStart = start
+                            rhythm.move(i, timeMS: start.timeMS + Int((drag.translation.width / scale).rounded()),
+                                        strength: start.strength - Int((drag.translation.height / plotHeight * 100).rounded()))
                         }
-                        .onEnded { _ in dragStartStrength = nil })
+                        .onEnded { _ in dragStart = nil })
                     .position(peak)
                     .accessibilityLabel("Select tap \(i + 1)")
-                    .accessibilityValue("\(rhythm.strengths[i]) percent, \(i * rhythm.spacingMS) milliseconds")
+                    .accessibilityValue("\(rhythm.taps[i].strength) percent, \(rhythm.taps[i].timeMS) milliseconds")
                     .accessibilityAddTraits(selected == i ? .isSelected : [])
-
-                    Text("\(i * rhythm.spacingMS) ms")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(selected == i ? Color.accentColor : Color.secondary)
-                        .fixedSize()
-                        .position(x: peak.x, y: baseline + 15)
-                        .accessibilityHidden(true)
                 }
             }
             .coordinateSpace(name: "rhythmTimeline")
         }
-        .frame(height: 110)
+        .frame(height: 136)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
-        .help("Drag a point up or down to change tap strength. Pulse widths are enlarged.")
+        .help("Drag left or right for time, up or down for strength. Pulse widths are enlarged.")
     }
 }
