@@ -61,29 +61,42 @@ func playTap(_ pattern: HapticPattern, percent: Double, signalAcceptance: Bool) 
         } else {
             let createPulse = try symbol("MTActuationCreateFromDictionary", (@convention(c) (CFDictionary, Int32) -> Handle?).self)
             let actuate = try symbol("MTActuationActuate", (@convention(c) (Handle, Handle, UInt32, Float, Float) -> IOReturn).self)
+            // Play the sine on its own so its gain can be set independently of the click.
+            var tone: Handle?
+            if case .rhythm(let rhythm) = pattern, let hz = rhythm.toneHz {
+                let length = Double(ExplorerRhythm.toneDurationMS)
+                let shape: [String: Any] = [
+                    "BaseWaveform": ["Type": "Gaussian", "Amplitude": 0.0, "DurationMS": length],
+                    "Tones": [["Type": "Sine", "FrequencykHz": Double(hz) / 1000,
+                               "Amplitude": 1.0, "DurationMS": length, "DelayMS": 0.0]]
+                ]
+                guard let waveform = createPulse(shape as CFDictionary, 0) else { throw TapError.driverRejected }
+                tone = waveform
+            }
+            defer { if let tone { Unmanaged<AnyObject>.fromOpaque(tone).release() } }
             let start = ProcessInfo.processInfo.systemUptime
             func wait(until offset: TimeInterval) {
                 let delay = start + offset - ProcessInfo.processInfo.systemUptime
                 if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             }
-            let toneHz: Int?
-            if case .rhythm(let rhythm) = pattern { toneHz = rhythm.toneHz } else { toneHz = nil }
             for pulse in pattern.pulses {
                 let amplitude = pulse.amplitude * gain
-                var shape: [String: Any] = [
+                let shape: [String: Any] = [
                     "BaseWaveform": ["Type": "Gaussian", "Amplitude": amplitude, "DurationMS": pulse.widthMilliseconds],
                     "Tones": []
                 ]
-                if let toneHz {
-                    // Tone amplitude is normalized. Keep the accent proportional to the original click.
-                    let toneAmplitude = 0.2 * amplitude / 36
-                    shape["Tones"] = [["Type": "Sine", "FrequencykHz": Double(toneHz) / 1000,
-                                       "Amplitude": toneAmplitude, "DurationMS": pulse.widthMilliseconds, "DelayMS": 0.0]]
-                }
                 guard let waveform = createPulse(shape as CFDictionary, 0) else { throw TapError.driverRejected }
                 defer { Unmanaged<AnyObject>.fromOpaque(waveform).release() }
-                wait(until: pulse.position * pattern.profileDuration)
+                let onset = pulse.position * pattern.profileDuration
+                wait(until: onset)
                 try accepted(actuate(waveform, handle, 0, 0, 0))
+                if let tone {
+                    wait(until: onset + pulse.widthMilliseconds / 1000)
+                    let level = Float(0.6 * amplitude / 36)
+                    guard actuate(tone, handle, 0, level, 0) == kIOReturnSuccess else {
+                        throw TapError.driverRejected
+                    }
+                }
             }
             wait(until: pattern.profileDuration)
         }

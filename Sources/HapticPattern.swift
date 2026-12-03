@@ -115,6 +115,7 @@ struct ExplorerRhythm: Hashable {
     static let savedKey = "explorerRhythm"
     static let assignment = "myRhythm"
     static let widthMS = 6
+    static let toneDurationMS = 24
     static let toneRangeHz = 100...600
     var toneHz: Int?
     static let minimumGapMS = 35
@@ -125,7 +126,9 @@ struct ExplorerRhythm: Hashable {
         "rhythm3/600/".utf8.count + maximumTaps * "\(lastTimeMS):\(strengthRange.upperBound),".utf8.count
     private(set) var taps = [Tap(timeMS: 0, strength: 85), Tap(timeMS: 90, strength: 45)]
 
-    var durationMS: Int { taps[taps.count - 1].timeMS + Self.widthMS }
+    var durationMS: Int {
+        taps[taps.count - 1].timeMS + Self.widthMS + (toneHz == nil ? 0 : Self.toneDurationMS)
+    }
     var encoded: String {
         let prefix = toneHz.map { "rhythm3/\($0)/" } ?? "rhythm2/"
         return prefix + taps.map { "\($0.timeMS):\($0.strength)" }.joined(separator: ",")
