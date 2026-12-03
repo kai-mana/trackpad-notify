@@ -61,19 +61,8 @@ func playTap(_ pattern: HapticPattern, percent: Double, signalAcceptance: Bool) 
         } else {
             let createPulse = try symbol("MTActuationCreateFromDictionary", (@convention(c) (CFDictionary, Int32) -> Handle?).self)
             let actuate = try symbol("MTActuationActuate", (@convention(c) (Handle, Handle, UInt32, Float, Float) -> IOReturn).self)
-            // Play the sine on its own so its gain can be set independently of the click.
-            var tone: Handle?
-            if case .rhythm(let rhythm) = pattern, let hz = rhythm.toneHz {
-                let length = Double(ExplorerRhythm.toneDurationMS)
-                let shape: [String: Any] = [
-                    "BaseWaveform": ["Type": "Gaussian", "Amplitude": 0.0, "DurationMS": length],
-                    "Tones": [["Type": "Sine", "FrequencykHz": Double(hz) / 1000,
-                               "Amplitude": 1.0, "DurationMS": length, "DelayMS": 0.0]]
-                ]
-                guard let waveform = createPulse(shape as CFDictionary, 0) else { throw TapError.driverRejected }
-                tone = waveform
-            }
-            defer { if let tone { Unmanaged<AnyObject>.fromOpaque(tone).release() } }
+            let toneHz: Int?
+            if case .rhythm(let rhythm) = pattern { toneHz = rhythm.toneHz } else { toneHz = nil }
             let start = ProcessInfo.processInfo.systemUptime
             func wait(until offset: TimeInterval) {
                 let delay = start + offset - ProcessInfo.processInfo.systemUptime
@@ -81,22 +70,26 @@ func playTap(_ pattern: HapticPattern, percent: Double, signalAcceptance: Bool) 
             }
             for pulse in pattern.pulses {
                 let amplitude = pulse.amplitude * gain
-                let shape: [String: Any] = [
+                var shape: [String: Any] = [
                     "BaseWaveform": ["Type": "Gaussian", "Amplitude": amplitude, "DurationMS": pulse.widthMilliseconds],
                     "Tones": []
                 ]
+                if let hz = toneHz {
+                    // Light selects the first multiplier pair. Zero base gain preserves the authored
+                    // Gaussian amplitude, while a nonzero tone gain is required to encode the sine.
+                    shape["BaseMultipliers"] = ["Light": 0.0]
+                    shape["ToneMultipliers"] = ["Light": 1.0]
+                    shape["Tones"] = [["Type": "Sine", "FrequencykHz": Double(hz) / 1000,
+                                       "DurationMS": pulse.widthMilliseconds, "DelayMS": 0.0,
+                                       "Amplitude": 0.25 * amplitude / 36]]
+                }
                 guard let waveform = createPulse(shape as CFDictionary, 0) else { throw TapError.driverRejected }
                 defer { Unmanaged<AnyObject>.fromOpaque(waveform).release() }
                 let onset = pulse.position * pattern.profileDuration
                 wait(until: onset)
-                try accepted(actuate(waveform, handle, 0, 0, 0))
-                if let tone {
-                    wait(until: onset + pulse.widthMilliseconds / 1000)
-                    let level = Float(0.6 * amplitude / 36)
-                    guard actuate(tone, handle, 0, level, 0) == kIOReturnSuccess else {
-                        throw TapError.driverRejected
-                    }
-                }
+                let useToneMultipliers = toneHz != nil
+                try accepted(actuate(waveform, handle, useToneMultipliers ? 1 : 0,
+                                     useToneMultipliers ? 1 : 0, 0))
             }
             wait(until: pattern.profileDuration)
         }

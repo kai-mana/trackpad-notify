@@ -77,14 +77,14 @@ struct HapticsExplorer: View {
                 Text("Tone")
                 let range = ExplorerRhythm.toneRangeHz
                 let off = range.lowerBound - 10
-                Slider(value: Binding(get: { Double(rhythm.toneHz ?? off) }, set: { value in
-                    let hz = 10 * Int((value / 10).rounded())
+                Slider(value: Binding(get: { log2(Double(rhythm.toneHz ?? off)) }, set: { value in
+                    let hz = 10 * Int((exp2(value) / 10).rounded())
                     rhythm.toneHz = hz < range.lowerBound ? nil : hz
-                }), in: Double(off)...Double(range.upperBound))
+                }), in: log2(Double(off))...log2(Double(range.upperBound)))
                     .accessibilityLabel("Pattern tone")
                     .accessibilityValue(toneLabel)
                 Text(toneLabel).monospacedDigit().foregroundStyle(.secondary)
-                    .frame(width: 52, alignment: .trailing)
+                    .frame(width: 62, alignment: .trailing)
             }
             .font(.callout)
             HapticVolumeSlider(label: "Preview volume", volumePercent: Binding(

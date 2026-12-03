@@ -45,10 +45,10 @@ enum PatternTests {
         precondition(first.toneHz == nil && legacy.toneHz == nil)
         precondition(ExplorerRhythm(encoded: second.encoded)?.toneHz == nil)
         let durationWithoutTone = second.durationMS
-        for hz in [100, 300, 600] {
+        for hz in [100, 300, 600, 1200, 2400] {
             second.toneHz = hz
             precondition(HapticPattern(rawValue: second.encoded) == .rhythm(second))
-            precondition(second.durationMS == durationWithoutTone + ExplorerRhythm.toneDurationMS)
+            precondition(second.durationMS == durationWithoutTone)
         }
         var bounded = second
         bounded.move(1, timeMS: 400, strength: 150)
@@ -79,7 +79,7 @@ enum PatternTests {
                         "rhythm/90/", "rhythm/90/55,,45", "rhythm/90/10,10,10,10,10",
                         "rhythm2/", "rhythm2/0:85,", "rhythm2/660:101", "rhythm2/-1:10", "rhythm2/661:15",
                         "rhythm2/0:2", "rhythm2/0:85,34:45", "rhythm2/90:45,35:30", "rhythm2/0:85:1",
-                        "rhythm3/99/0:85", "rhythm3/601/0:85", "rhythm3//0:85", "rhythm3/300/0:85,1:50"] {
+                        "rhythm3/99/0:85", "rhythm3/2401/0:85", "rhythm3//0:85", "rhythm3/300/0:85,1:50"] {
             precondition(HapticPattern(rawValue: invalid) == nil)
         }
         settings.set("rhythm/90/85,45", forKey: ExplorerRhythm.savedKey)
